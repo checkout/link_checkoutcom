@@ -69,6 +69,14 @@ var orderGuard = {
     },
 
     /**
+     * @param {dw.order.Order} order The order
+     * @returns {boolean} True when the order was given up before it was placed
+     */
+    isFailed: function(order) {
+        return !!order && order.getStatus().getValue() === Order.ORDER_STATUS_FAILED;
+    },
+
+    /**
      * Whether the order was flagged for fraud review: by the fraud detection
      * hook when it was placed, or by a Checkout.com risk rule.
      * @param {dw.order.Order} order The order
@@ -150,49 +158,64 @@ var orderGuard = {
      */
     placeOrder: function(order, fraudDetectionStatus, options) {
         var current = this.reload(order);
+        var lastError = null;
+
+        // Twice at most: a webhook writing a note or an instrument on the open
+        // order at the same moment (optimistic locking) is not a reason to give
+        // up the order, it is placed again on a fresh copy
+        for (var attempt = 1; attempt <= 2; attempt += 1) {
+            if (this.isPlaced(current)) {
+                if (attempt > 1) {
+                    log.info('Order {0} was placed by a concurrent request.', current.getOrderNo());
+                }
+
+                return { error: false, alreadyPlaced: true, order: current };
+            }
+
+            if (!this.isOpen(current)) {
+                if (lastError) {
+                    log.error('Order {0} could not be placed: {1}', current.getOrderNo(), lastError.message);
+                }
+
+                return { error: true, closed: true, order: current };
+            }
+
+            try {
+                Transaction.begin();
+
+                var status = OrderMgr.placeOrder(current);
+
+                if (status.isError()) {
+                    throw new Error(status.getMessage() || 'placeOrder failed');
+                }
+
+                // As the SFRA placeOrder: an order flagged by fraud detection (now,
+                // when it was created, or by a Checkout.com risk rule) is not confirmed
+                current.setConfirmationStatus(this.confirmationStatusFor(current, fraudDetectionStatus));
+                current.setExportStatus(options && options.awaitingPayment
+                    ? Order.EXPORT_STATUS_NOTEXPORTED
+                    : Order.EXPORT_STATUS_READY);
+                Transaction.commit();
+
+                return { error: false, alreadyPlaced: false, order: current };
+            } catch (e) {
+                Transaction.rollback();
+                lastError = e;
+
+                // A concurrent request (another return, a poll) may have placed it
+                current = this.reload(current);
+            }
+        }
 
         if (this.isPlaced(current)) {
+            log.info('Order {0} was placed by a concurrent request.', current.getOrderNo());
+
             return { error: false, alreadyPlaced: true, order: current };
         }
 
-        if (!this.isOpen(current)) {
-            return { error: true, closed: true, order: current };
-        }
+        log.error('Order {0} could not be placed: {1}', current.getOrderNo(), lastError ? lastError.message : 'unknown error');
 
-        try {
-            Transaction.begin();
-
-            var status = OrderMgr.placeOrder(current);
-
-            if (status.isError()) {
-                throw new Error(status.getMessage() || 'placeOrder failed');
-            }
-
-            // As the SFRA placeOrder: an order flagged by fraud detection (now,
-            // when it was created, or by a Checkout.com risk rule) is not confirmed
-            current.setConfirmationStatus(this.confirmationStatusFor(current, fraudDetectionStatus));
-            current.setExportStatus(options && options.awaitingPayment
-                ? Order.EXPORT_STATUS_NOTEXPORTED
-                : Order.EXPORT_STATUS_READY);
-            Transaction.commit();
-
-            return { error: false, alreadyPlaced: false, order: current };
-        } catch (e) {
-            Transaction.rollback();
-
-            // A concurrent request (another return, a poll) may have placed it
-            var after = this.reload(current);
-
-            if (this.isPlaced(after)) {
-                log.info('Order {0} was placed by a concurrent request.', after.getOrderNo());
-
-                return { error: false, alreadyPlaced: true, order: after };
-            }
-
-            log.error('Order {0} could not be placed: {1}', current.getOrderNo(), e.message);
-
-            return { error: true, closed: !this.isOpen(after), order: after };
-        }
+        return { error: true, closed: !this.isOpen(current), order: current };
     },
 
     /**
@@ -204,23 +227,65 @@ var orderGuard = {
     failOrder: function(order) {
         var current = this.reload(order);
 
-        if (!this.isOpen(current)) {
+        // Twice at most: a webhook note committed at the same moment leaves the
+        // order open, and it is failed on a fresh copy; one placed meanwhile is not
+        for (var attempt = 1; attempt <= 2; attempt += 1) {
+            if (!this.isOpen(current)) {
+                return false;
+            }
+
+            try {
+                var target = current;
+
+                Transaction.wrap(function() { // eslint-disable-line no-loop-func
+                    target.setPaymentStatus(Order.PAYMENT_STATUS_NOTPAID);
+                    target.setConfirmationStatus(Order.CONFIRMATION_STATUS_NOTCONFIRMED);
+                    OrderMgr.failOrder(target, true);
+                });
+
+                return true;
+            } catch (e) {
+                log.warn('Order {0} could not be failed (changed by a concurrent request): {1}', current.getOrderNo(), e.message);
+                current = this.reload(current);
+            }
+        }
+
+        return false;
+    },
+
+    /**
+     * Give up an order that cannot be placed, and only then release its money.
+     * The order is failed first, and its payment is voided or refunded only
+     * once the order is re-read as failed (by this call or another request): a
+     * failed order can never be placed again. An order placed, cancelled or
+     * still open after the attempt keeps its payment as it is, so no
+     * interleaving ends with a placed order whose payment was reversed here.
+     * @param {dw.order.Order} order The order
+     * @param {Object} [payment] The payment to release; else every live payment found by the order's reference
+     * @returns {boolean} True when this call failed the order (the caller may give the basket back)
+     */
+    failAndRelease: function(order, payment) {
+        if (!order) {
             return false;
         }
 
-        try {
-            Transaction.wrap(function() {
-                current.setPaymentStatus(Order.PAYMENT_STATUS_NOTPAID);
-                current.setConfirmationStatus(Order.CONFIRMATION_STATUS_NOTCONFIRMED);
-                OrderMgr.failOrder(current, true);
-            });
-        } catch (e) {
-            log.warn('Order {0} could not be failed (changed by a concurrent request): {1}', current.getOrderNo(), e.message);
+        var failedHere = this.failOrder(order);
+
+        if (!this.isFailed(this.reload(order))) {
+            log.warn('Order {0} was not failed (placed or changed by a concurrent request): its payments are left as they are.', order.getOrderNo());
 
             return false;
         }
 
-        return true;
+        if (payment && payment.id) {
+            if (this.isLive(payment)) {
+                this.reversePayment(payment, order.getOrderNo());
+            }
+        } else {
+            this.reverseStrayPayments(order.getOrderNo());
+        }
+
+        return failedHere;
     },
 
     /**
@@ -502,6 +567,16 @@ var orderGuard = {
      * @returns {boolean} False when the payments could not be checked
      */
     reverseStrayPayments: function(orderNo) {
+        var order = orderNo ? OrderMgr.getOrder(orderNo) : null;
+
+        // Only for an order that can no longer be placed: the payments of a
+        // placed order (or one a concurrent request may still place) are its own
+        if (order && (this.isPlaced(order) || this.isOpen(order))) {
+            log.warn('Payments of order {0} not released: the order is {1}.', orderNo, this.isPlaced(order) ? 'placed' : 'still open');
+
+            return false;
+        }
+
         var found = this.findPayments(orderNo);
         var self = this;
 

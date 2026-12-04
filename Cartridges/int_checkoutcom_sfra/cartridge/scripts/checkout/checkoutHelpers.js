@@ -70,10 +70,9 @@ function handlePayments(order, orderNumber, authorizeKlarna) {
 
                     if (authorizationResult.error) {
                         // An error does not prove nothing was charged (a timeout, a lost
-                        // response): release whatever Checkout.com holds for this order
-                        // before failing it, so the retry from the basket cannot charge twice
-                        orderGuard.reverseStrayPayments(orderNumber);
-                        orderGuard.failOrder(order);
+                        // response): the order is failed, then whatever Checkout.com holds
+                        // for it is released, so the retry from the basket cannot charge twice
+                        orderGuard.failAndRelease(order);
                         result.error = true;
                         break;
                     } else {

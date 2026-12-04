@@ -129,6 +129,53 @@ function isShoppersOrder(req, order) {
 }
 
 /**
+ * Whether the order is an ACH order of the current shopper, still waiting for
+ * its payment: paid with CHECKOUTCOM_ACH (gift certificates aside) and nothing
+ * else. The Plaid routes act on nothing else, so an order number and token of
+ * another payment method's order can neither fail it nor reverse its payment.
+ * @param {Object} req The request
+ * @param {dw.order.Order} order The order
+ * @returns {boolean} True when the Plaid routes may act on the order
+ */
+function isShoppersAchOrder(req, order) {
+    if (!order || !isShoppersOrder(req, order)) {
+        return false;
+    }
+
+    var instruments = order.getPaymentInstruments().toArray();
+    var ach = instruments.filter(function(instrument) { return instrument.getPaymentMethod() === 'CHECKOUTCOM_ACH'; });
+    var others = instruments.filter(function(instrument) {
+        return instrument.getPaymentMethod() !== 'CHECKOUTCOM_ACH' && instrument.getPaymentMethod() !== 'GIFT_CERTIFICATE';
+    });
+
+    return ach.length > 0 && others.length === 0;
+}
+
+/**
+ * A payment that went through for an order that can no longer be placed.
+ * Failed before it was placed: a late success must not keep the money. A
+ * cancelled or replaced order was placed and then closed by the merchant:
+ * what happens to its payment is the merchant's decision, so only a payment
+ * it was never placed with is released. Placed orders are never touched.
+ * @param {dw.order.Order} order The closed order
+ * @param {Object} payment The payment read back from Checkout.com
+ * @param {boolean} success Whether the payment counts as a success for the order
+ */
+function releaseClosedOrderPayment(order, payment, success) {
+    var current = orderGuard.reload(order);
+
+    if (!current || orderGuard.isPlaced(current) || orderGuard.isOpen(current)) {
+        return;
+    }
+
+    var funding = payment && payment.id ? orderGuard.recordedPaymentIds(current).indexOf(payment.id) !== -1 : true;
+
+    if (success && orderGuard.isLive(payment) && (orderGuard.isFailed(current) || !funding)) {
+        orderGuard.reversePayment(payment, current.getOrderNo());
+    }
+}
+
+/**
  * Settle the order behind a gateway redirect, whichever leg (success or
  * failure URL) it arrived on. Safe to run more than once and alongside the
  * webhooks: an order is placed once, only an open order is failed, a placed
@@ -176,18 +223,7 @@ function settleRedirect(req, res, verified) {
     }
 
     if (!orderGuard.isOpen(order)) {
-        // The order was given up before it was placed (failed): a late success
-        // must not keep the money. A cancelled or replaced order was placed and
-        // then closed by the merchant: what happens to its payment is the
-        // merchant's decision, so only a payment it was never placed with is
-        // released. This request only carries a guessable order number.
-        var failed = order.getStatus().getValue() === require('dw/order/Order').ORDER_STATUS_FAILED;
-        var funding = payment && payment.id ? orderGuard.recordedPaymentIds(order).indexOf(payment.id) !== -1 : true;
-
-        if (success && orderGuard.isLive(payment) && (failed || !funding)) {
-            orderGuard.reversePayment(payment, order.getOrderNo());
-        }
-
+        releaseClosedOrderPayment(order, payment, success);
         paymentHelper.getFailurePageRedirect(res);
 
         return;
@@ -216,10 +252,15 @@ function settleRedirect(req, res, verified) {
     var placed = orderGuard.placeOrder(order, null, { awaitingPayment: payment.status === 'Pending' });
 
     if (placed.error) {
-        // Not placed (and not by anyone else): release the payment, give the basket back
-        orderGuard.reversePayment(payment, order.getOrderNo());
-
-        if (owned && orderGuard.failOrder(placed.order)) {
+        if (placed.closed) {
+            // Failed or cancelled by another request meanwhile
+            releaseClosedOrderPayment(placed.order, payment, success);
+        } else if (owned && orderGuard.failAndRelease(placed.order, payment)) {
+            // Still open and the shopper's own: failed here first, and only then
+            // is the payment released and the basket given back. Another request
+            // (a link opened elsewhere) changes nothing: a retry or the webhooks
+            // settle the order, and no payment is reversed under an order that a
+            // concurrent request may still place
             ckoHelper.checkAndRestoreBasket(placed.order);
         }
 
@@ -300,10 +341,10 @@ function settlePolledOrder(res, order, notification, paymentMethodId, mailbox) {
     var placeOrderResult = orderGuard.placeOrder(order, null, { awaitingPayment: !paid });
 
     if (placeOrderResult.error) {
-        // Not placed, and not by anyone else: release the payment, fail the order;
-        // the record is done with, so a later poll does not act on it again
-        orderGuard.reverseStrayPayments(orderNo);
-        orderGuard.failOrder(order);
+        // Not placed, and not by anyone else: fail the order, and only then
+        // release the payment; the record is done with, so a later poll does
+        // not act on it again
+        orderGuard.failAndRelease(order);
         mailbox.deleteWebhookNotification(orderNo, paymentId);
         res.json({ status: 'error' });
 
@@ -962,7 +1003,8 @@ server.post('GetPlaidLinkToken', server.middleware.https, csrfProtection.validat
 
     var failureUrl = paymentHelper.getPaymentErrorUrl(paymentHelper.PAYMENT_ERRORS.INVALID, true).toString();
 
-    if (!order || order.orderToken !== token) {
+    if (!order || order.orderToken !== token || !isShoppersAchOrder(req, order) || !orderGuard.isOpen(order)) {
+        Logger.getLogger('checkoutcom').warn('GetPlaidLinkToken refused: not an open ACH order of this shopper.');
         res.json({ error: true, failureUrl: failureUrl });
         return next();
     }
@@ -1040,6 +1082,14 @@ server.post('ProcessAchPayment', server.middleware.https, csrfProtection.validat
         return next();
     }
 
+    // Only an ACH order of this shopper: nothing is called, reversed or
+    // changed for any other order
+    if (!isShoppersAchOrder(req, order)) {
+        Logger.getLogger('checkoutcom').warn('ProcessAchPayment refused for order {0}: not an ACH order of this shopper.', orderNo);
+        res.json({ error: true, failureUrl: failureUrl });
+        return next();
+    }
+
     // Submitted once: a repeated request (double callback, refresh) must not
     // charge the account again
     var achInstruments = order.getPaymentInstruments('CHECKOUTCOM_ACH').toArray();
@@ -1110,9 +1160,9 @@ server.post('ProcessAchPayment', server.middleware.https, csrfProtection.validat
         var paymentResult = achPaymentHelper.handleRequest('CHECKOUTCOM_ACH', orderNo, processorToken);
 
         if (paymentResult.error) {
-            // A failure (or a timeout) may still have created the payment
-            orderGuard.reverseStrayPayments(orderNo);
-            orderGuard.failOrder(order);
+            // A failure (or a timeout) may still have created the payment: the
+            // order is failed first, and only then is it released
+            orderGuard.failAndRelease(order);
             res.json({ error: true, failureUrl: failureUrl });
             return next();
         }
@@ -1132,8 +1182,7 @@ server.post('ProcessAchPayment', server.middleware.https, csrfProtection.validat
         res.json({ error: false, pending: true });
     } catch (e) {
         ckoHelper.log('ProcessAchPayment exception', e.message);
-        orderGuard.reverseStrayPayments(orderNo);
-        orderGuard.failOrder(order);
+        orderGuard.failAndRelease(order);
         res.json({ error: true, failureUrl: failureUrl });
     }
 

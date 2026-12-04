@@ -218,10 +218,10 @@ var flowPaymentHelper = {
         var placed = orderGuard.placeOrder(order, null, { awaitingPayment: isPending });
 
         if (placed.error) {
-            // Not placed, and not by anyone else: release the shopper's funds
-            // (void, or refund when captured), then fail the order
-            orderGuard.reversePayment(payment, order.getOrderNo());
-            this.failOrder(placed.order);
+            // Not placed: the order is failed first, and only then are the
+            // shopper's funds released (void, or refund when captured). One
+            // placed by a concurrent request keeps its payment
+            this.failAndRelease(placed.order, payment);
 
             return { error: true, order: null };
         }
@@ -373,13 +373,36 @@ var flowPaymentHelper = {
         // Only an order still waiting for its payment is failed, re-read first:
         // one placed by a concurrent request is left alone
         orderGuard.failOrder(order);
-        order = orderGuard.reload(order); // eslint-disable-line no-param-reassign
+        this.restoreBasket(order);
+    },
 
-        if (order.getStatus().getValue() === Order.ORDER_STATUS_FAILED) {
+    /**
+     * Fail an order that could not be placed, then release its payment (only
+     * once the order is failed) and give the basket back.
+     * @param {dw.order.Order} order The order instance
+     * @param {Object} payment The payment read back from the gateway
+     */
+    failAndRelease: function(order, payment) {
+        if (!order) {
+            return;
+        }
+
+        orderGuard.failAndRelease(order, payment);
+        this.restoreBasket(order);
+    },
+
+    /**
+     * Give the shopper the basket of a failed order back.
+     * @param {dw.order.Order} order The order instance
+     */
+    restoreBasket: function(order) {
+        var current = orderGuard.reload(order);
+
+        if (current && current.getStatus().getValue() === Order.ORDER_STATUS_FAILED) {
             // No-op when the shopper already has a basket, so calling this more
             // than once per request cannot duplicate their items.
-            ckoHelper.checkAndRestoreBasket(order);
-            this.restoreCoupons(order);
+            ckoHelper.checkAndRestoreBasket(current);
+            this.restoreCoupons(current);
         }
     },
 

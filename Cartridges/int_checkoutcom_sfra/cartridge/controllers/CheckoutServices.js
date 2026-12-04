@@ -270,8 +270,9 @@ server.prepend('PlaceOrder', server.middleware.https, server.middleware.post, cs
     // order is placed but not exported until a webhook confirms the payment
     var placeOrderResult = orderGuard.placeOrder(order, fraudDetectionStatus, { awaitingPayment: !!handlePaymentResult.awaitingPayment });
     if (placeOrderResult.error) {
-        orderGuard.reverseStrayPayments(order.orderNo);
-        orderGuard.failOrder(order);
+        // Not placed: failed first, and only then is its payment released (one
+        // placed by a concurrent request keeps it)
+        orderGuard.failAndRelease(order);
         res.json({
             error: true,
             errorMessage: Resource.msg('error.technical', 'checkout', null),

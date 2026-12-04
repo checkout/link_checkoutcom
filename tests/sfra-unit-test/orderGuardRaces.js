@@ -296,6 +296,117 @@ describe('orderGuard: payments left behind by a failed order', function() {
     });
 });
 
+describe('orderGuard: failing first, releasing only a failed order', function() {
+    function gateway(payments) {
+        return function(serviceId, data) {
+            if (data.query) {
+                return { data: payments };
+            }
+
+            return { action_id: 'act_' + data.chargeId };
+        };
+    }
+
+    function reversals(env) {
+        return env.calls.gateway.filter(function(call) { return call.data.chargeId; }).map(function(call) { return call.data.chargeId; });
+    }
+
+    it('fails an open order, then releases its payment', function() {
+        var order = makeOrder();
+        var env = fakes({ '00001': order }, { gateway: gateway([]) });
+
+        assert.isTrue(loadGuard(env).failAndRelease(order, { id: 'pay_1', status: 'Authorized' }));
+        assert.deepEqual(env.calls.failed, ['00001']);
+        assert.deepEqual(reversals(env), ['pay_1']);
+    });
+
+    it('an order placed by a concurrent request before it is failed keeps its payment', function() {
+        var stale = makeOrder();
+        var stored = makeOrder({ status: ORDER.ORDER_STATUS_NEW });
+        var env = fakes({ '00001': stored }, { gateway: gateway([{ id: 'pay_1', status: 'Captured', reference: '00001' }]) });
+        var guard = loadGuard(env);
+
+        assert.isFalse(guard.failAndRelease(stale, { id: 'pay_1', status: 'Captured' }));
+        assert.isFalse(guard.failAndRelease(stale));
+        assert.deepEqual(env.calls.failed, []);
+        assert.deepEqual(reversals(env), []);
+    });
+
+    it('an order failed by another request still has its payment released, but this call reports it did not fail it', function() {
+        var order = makeOrder({ status: ORDER.ORDER_STATUS_FAILED });
+        var env = fakes({ '00001': order }, { gateway: gateway([]) });
+
+        assert.isFalse(loadGuard(env).failAndRelease(order, { id: 'pay_1', status: 'Authorized' }));
+        assert.deepEqual(reversals(env), ['pay_1']);
+    });
+
+    it('a cancelled order keeps its payment: the merchant decides', function() {
+        var order = makeOrder({ status: ORDER.ORDER_STATUS_CANCELLED });
+        var env = fakes({ '00001': order }, { gateway: gateway([]) });
+
+        assert.isFalse(loadGuard(env).failAndRelease(order, { id: 'pay_1', status: 'Captured' }));
+        assert.deepEqual(reversals(env), []);
+    });
+
+    it('the payments of a placed or still open order are never released by reference', function() {
+        var placed = makeOrder({ status: ORDER.ORDER_STATUS_NEW });
+        var open = makeOrder({ orderNo: '00002' });
+        var env = fakes({ '00001': placed, '00002': open }, {
+            gateway: gateway([{ id: 'pay_1', status: 'Captured', reference: '00001' }, { id: 'pay_2', status: 'Captured', reference: '00002' }]),
+        });
+        var guard = loadGuard(env);
+
+        assert.isFalse(guard.reverseStrayPayments('00001'));
+        assert.isFalse(guard.reverseStrayPayments('00002'));
+        assert.deepEqual(env.calls.gateway, []);
+    });
+
+    it('a placement that loses a write to a webhook note is retried on a fresh copy and places the order', function() {
+        var order = makeOrder();
+        var attempts = 0;
+        var env = fakes({ '00001': order }, {
+            placeOrder: function(current) {
+                attempts++;
+
+                if (attempts === 1) {
+                    throw new Error('ORMOptimisticLockingException');
+                }
+
+                current.status = ORDER.ORDER_STATUS_NEW; // eslint-disable-line no-param-reassign
+
+                return { isError: function() { return false; } };
+            },
+        });
+        var result = loadGuard(env).placeOrder(order);
+
+        assert.isFalse(result.error);
+        assert.isFalse(result.alreadyPlaced);
+        assert.equal(attempts, 2);
+    });
+
+    it('failing an order that loses a write to a webhook note is retried on a fresh copy', function() {
+        var order = makeOrder();
+        var attempts = 0;
+        var env = fakes({ '00001': order });
+
+        env.stubs['dw/system/Transaction'] = {
+            wrap: function(fn) {
+                attempts++;
+
+                if (attempts === 1) {
+                    throw new Error('ORMOptimisticLockingException');
+                }
+
+                return fn();
+            },
+        };
+
+        assert.isTrue(loadGuard(env).failOrder(order));
+        assert.equal(attempts, 2);
+        assert.equal(order.status, ORDER.ORDER_STATUS_FAILED);
+    });
+});
+
 describe('orderGuard: recording the payment id while a webhook writes the same order', function() {
     it('retries once on a fresh copy, and never throws', function() {
         var order = makeOrder();
