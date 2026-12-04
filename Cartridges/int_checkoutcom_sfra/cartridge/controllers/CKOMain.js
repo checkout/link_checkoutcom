@@ -47,6 +47,24 @@ function isPaidAmount(order, payment) {
 }
 
 /**
+ * A payment without this site's marker (created before it was added, or by
+ * another channel of the account) places an order that already recorded its
+ * payment only when it is that payment: its reference alone is not enough.
+ * @param {dw.order.Order} order The order
+ * @param {Object} payment The payment read back from Checkout.com
+ * @returns {boolean} True when the payment may place the order
+ */
+function isRecordedOrMarked(order, payment) {
+    if (ckoHelper.isMarkedForSite(payment)) {
+        return true;
+    }
+
+    var recorded = orderGuard.recordedPaymentIds(order);
+
+    return recorded.length === 0 || recorded.indexOf(payment.id) !== -1;
+}
+
+/**
  * Whether a verified payment counts as a success for its order. Tamara and
  * Alipay settle as Captured or Pending; the other methods by their response
  * code, or by their type for vouchers and redirect methods.
@@ -55,7 +73,8 @@ function isPaidAmount(order, payment) {
  * @returns {boolean} True when the order may be placed
  */
 function isReturnSuccess(order, payment) {
-    if (!order || !payment || typeof payment !== 'object' || !payment.id || !isPaidAmount(order, payment)) {
+    if (!order || !payment || typeof payment !== 'object' || !payment.id || !isPaidAmount(order, payment)
+        || !ckoHelper.isOwnSitePayment(payment) || !isRecordedOrMarked(order, payment)) {
         return false;
     }
 
@@ -96,6 +115,10 @@ function verifyRedirect(querystring) {
         payment = ckoHelper.gatewayClientRequest(verifyService, { paymentToken: found.payments[0].id });
 
         if (payment && typeof payment === 'object' && payment.reference) {
+            if (!ckoHelper.isOwnSitePayment(payment)) {
+                return { payment: null, order: null, unverified: false };
+            }
+
             // A reference is guessable: it may place an order its payment pays,
             // never fail one
             return { payment: payment, order: OrderMgr.getOrder(payment.reference), unverified: false, byReference: true };
@@ -106,6 +129,13 @@ function verifyRedirect(querystring) {
 
     if (!payment || typeof payment !== 'object' || !payment.reference) {
         return { payment: null, order: null, unverified: true };
+    }
+
+    if (!ckoHelper.isOwnSitePayment(payment)) {
+        // Another site's payment with an order number that also exists here
+        Logger.getLogger('checkoutcom').warn('Return for payment {0} of another site: ignored.', payment.id);
+
+        return { payment: null, order: null, unverified: false };
     }
 
     return { payment: payment, order: OrderMgr.getOrder(payment.reference), unverified: false };
@@ -406,6 +436,16 @@ server.post('HandleWebhook', server.middleware.https, function(req, res, next) {
         hook = JSON.parse(request.body);
     } catch (e) {
         hook = null;
+    }
+
+    if (hook && hook.data && !ckoHelper.isOwnSitePayment(hook.data)) {
+        // An event of another site sharing the Checkout.com account (the same
+        // order number may exist here): acknowledged, never applied. Events
+        // without the marker (payments created before it) are applied as before
+        Logger.getLogger('checkoutcom').info('Webhook {0} ({1}) is for a payment of site {2}: ignored.', hook.id, hook.type, hook.data.metadata.site_id);
+        res.json({ response: Resource.msg('cko.webhook.success', 'cko', null) });
+
+        return next();
     }
 
     if (hook && hook.id && orderGuard.isWebhookApplied(hook.id)) {

@@ -9,6 +9,7 @@
 var assert = require('chai').assert;
 var sinon = require('sinon');
 var proxyquire = require('proxyquire').noCallThru().noPreserveCache();
+var withSiteMarker = require('../support/siteMarker').withSiteMarker;
 
 var CARTRIDGE = '../../Cartridges/int_checkoutcom_sfra/cartridge';
 var constants = require(CARTRIDGE + '/config/constants');
@@ -123,7 +124,7 @@ function fakes(ordersByNo, overrides) {
         },
     };
 
-    var ckoHelper = {
+    var ckoHelper = withSiteMarker({
         getValue: function() { return 'sandbox'; },
         // The fake orders are for EUR 45.00
         getAmount: function() { return '4500'; },
@@ -134,7 +135,7 @@ function fakes(ordersByNo, overrides) {
 
             return options.gateway ? options.gateway(serviceId, data, method) : null;
         },
-    };
+    });
 
     var CustomObjectMgr = {
         getCustomObject: function(type, key) { return objects[type + '/' + key] || null; },

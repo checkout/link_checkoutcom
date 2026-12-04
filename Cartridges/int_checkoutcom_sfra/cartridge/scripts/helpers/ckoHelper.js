@@ -1072,7 +1072,46 @@ var ckoHelper = {
         }
         meta.payment_processor = processorId;
 
+        // The storefront that created the payment: order numbers are only
+        // unique per site, and several sites can share a Checkout.com account
+        meta.site_id = this.getSiteId();
+
         return meta;
+    },
+
+    /**
+     * @returns {string} The ID of the current site
+     */
+    getSiteId: function() {
+        return Site.getCurrent().getID();
+    },
+
+    /**
+     * Whether a payment (or a webhook's data) may be applied on this site. A
+     * payment created by another site of the same Checkout.com account, with
+     * an order number that also exists here, never is. A payment without the
+     * marker (created before it was added, or elsewhere) is applied as before.
+     * @param {Object} payment The payment read back from Checkout.com, or a webhook's data
+     * @returns {boolean} False only for a payment marked with another site
+     */
+    isOwnSitePayment: function(payment) {
+        var metadata = payment && typeof payment === 'object' ? payment.metadata : null;
+
+        if (!metadata || !metadata.site_id) {
+            return true;
+        }
+
+        return String(metadata.site_id) === String(this.getSiteId());
+    },
+
+    /**
+     * @param {Object} payment The payment read back from Checkout.com
+     * @returns {boolean} True when the payment carries this site's marker
+     */
+    isMarkedForSite: function(payment) {
+        var metadata = payment && typeof payment === 'object' ? payment.metadata : null;
+
+        return !!metadata && !!metadata.site_id && String(metadata.site_id) === String(this.getSiteId());
     },
 
     getMetadataString: function(data, processorId) {

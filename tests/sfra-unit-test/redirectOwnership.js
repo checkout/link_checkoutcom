@@ -9,6 +9,7 @@
 var assert = require('chai').assert;
 var sinon = require('sinon');
 var proxyquire = require('proxyquire').noCallThru().noPreserveCache();
+var withSiteMarker = require('../support/siteMarker').withSiteMarker;
 
 var CARTRIDGE = '../../Cartridges/int_checkoutcom_sfra/cartridge';
 var constants = require(CARTRIDGE + '/config/constants');
@@ -119,14 +120,14 @@ describe('CKOMain redirect ownership', function() {
             getFailurePageRedirect: sinon.spy(),
             getUnverifiedPageRedirect: sinon.spy(),
         };
-        ckoHelper = {
+        ckoHelper = withSiteMarker({
             getValue: function() { return 'sandbox'; },
             gatewayClientRequest: function() { return payment; },
             redirectPaymentSuccess: function(p) { return p.status === 'Authorized' || p.status === 'Captured'; },
             getAmount: function() { return '4500'; },
             getFormattedPrice: function(value) { return String(Math.round(Number(value) * 100)); },
             checkAndRestoreBasket: sinon.spy(),
-        };
+        });
         orderGuard.isPaidAmount = realOrderGuard(ckoHelper).isPaidAmount;
         load();
     });
@@ -253,12 +254,12 @@ describe('CKOMain redirect: a placement failure never reverses a payment a concu
             getFailurePageRedirect: sinon.spy(),
             getUnverifiedPageRedirect: sinon.spy(),
         };
-        ckoHelper = {
+        ckoHelper = withSiteMarker({
             getValue: function() { return 'sandbox'; },
             gatewayClientRequest: function() { return { id: 'pay_1', reference: 'ORDER-1', status: 'Authorized', amount: 4500, currency: 'EUR' }; },
             redirectPaymentSuccess: function() { return true; },
             checkAndRestoreBasket: sinon.spy(),
-        };
+        });
 
         var route = function(name) {
             routes[name] = arguments[arguments.length - 1];

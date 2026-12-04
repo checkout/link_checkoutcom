@@ -10,15 +10,16 @@
 var assert = require('chai').assert;
 var sinon = require('sinon');
 var proxyquire = require('proxyquire').noCallThru().noPreserveCache();
+var withSiteMarker = require('../support/siteMarker').withSiteMarker;
 
 var CARTRIDGE = '../../Cartridges/int_checkoutcom_sfra/cartridge';
 var constants = require(CARTRIDGE + '/config/constants');
 
 var log = { getLogger: function() { return { info: function() {}, warn: function() {}, error: function() {}, debug: function() {} }; }, error: function() {} };
-var ckoHelperFake = {
+var ckoHelperFake = withSiteMarker({
     getAmount: function(order) { return String(Math.round(order.total * 100)); },
     getFormattedPrice: function(value) { return String(Math.round(Number(value) * 100)); },
-};
+});
 
 /**
  * @returns {Object} The real orderGuard, over the ckoHelper fake

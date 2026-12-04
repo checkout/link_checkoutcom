@@ -461,6 +461,13 @@ var flowHelper = {
             return null;
         }
 
+        // Another site's payment for the same order number is never applied here
+        if (!ckoHelper.isOwnSitePayment(payment)) {
+            Logger.getLogger('checkoutcom').warn('Flow payment {0} was created by another site: ignored.', payment.id);
+
+            return null;
+        }
+
         return payment;
     },
 
@@ -510,7 +517,7 @@ var flowHelper = {
      * @returns {boolean} True when the payment matches the order
      */
     matchesOrder: function(payment, order) {
-        if (!payment || !order) {
+        if (!payment || !order || !ckoHelper.isOwnSitePayment(payment)) {
             return false;
         }
 

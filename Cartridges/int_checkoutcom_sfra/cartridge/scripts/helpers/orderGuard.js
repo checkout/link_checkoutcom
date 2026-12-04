@@ -414,8 +414,9 @@ var orderGuard = {
 
             return {
                 ok: true,
+                // Another site's payment for the same order number is not this order's
                 payments: (response.data || []).filter(function(payment) {
-                    return payment && payment.reference === orderNo;
+                    return payment && payment.reference === orderNo && ckoHelper.isOwnSitePayment(payment);
                 }),
             };
         } catch (e) {
@@ -459,7 +460,17 @@ var orderGuard = {
                 { paymentToken: paymentId }
             );
 
-            return payment && typeof payment === 'object' && payment.id ? payment : null;
+            if (!payment || typeof payment !== 'object' || !payment.id) {
+                return null;
+            }
+
+            if (!ckoHelper.isOwnSitePayment(payment)) {
+                log.warn('Payment {0} was created by another site ({1}): ignored.', payment.id, payment.metadata.site_id);
+
+                return null;
+            }
+
+            return payment;
         } catch (e) {
             log.error('Payment {0} could not be read back: {1}', paymentId, e.message);
 
@@ -469,8 +480,9 @@ var orderGuard = {
 
     /**
      * Whether the payment is for the order's currency and amount: the order total,
-     * or the Checkout.com payment instrument's amount (the rest paid by gift
-     * certificate). A payment for less never places the order.
+     * or the order total less its gift certificates (the rest paid by them). Only
+     * values fixed when the order was created count, never an instrument amount a
+     * gateway event may have written. A payment for less never places the order.
      * @param {dw.order.Order} order The order
      * @param {Object} payment The payment read back from Checkout.com
      * @returns {boolean} True when the amounts match
@@ -482,18 +494,24 @@ var orderGuard = {
             return false;
         }
 
-        var amounts = [Number(ckoHelper.getAmount(order))];
+        var total = Number(ckoHelper.getAmount(order));
+        var amounts = [total];
         var instruments = order.getPaymentInstruments();
         var list = instruments && typeof instruments.toArray === 'function' ? instruments.toArray() : (instruments || []);
+        var giftCertificates = 0;
 
         list.forEach(function(instrument) {
             var transaction = instrument.getPaymentTransaction ? instrument.getPaymentTransaction() : null;
             var amount = transaction ? transaction.getAmount() : null;
 
-            if (instrument.getPaymentMethod() !== 'GIFT_CERTIFICATE' && amount && amount.isAvailable()) {
-                amounts.push(Number(ckoHelper.getFormattedPrice(amount.getValue().toFixed(2), currency)));
+            if (instrument.getPaymentMethod() === 'GIFT_CERTIFICATE' && amount && amount.isAvailable()) {
+                giftCertificates += Number(ckoHelper.getFormattedPrice(amount.getValue().toFixed(2), currency));
             }
         });
+
+        if (giftCertificates > 0 && giftCertificates < total) {
+            amounts.push(total - giftCertificates);
+        }
 
         return amounts.indexOf(Number(payment.amount)) !== -1;
     },
@@ -512,7 +530,7 @@ var orderGuard = {
             return false;
         }
 
-        if (String(payment.reference || '') !== String(order.getOrderNo())) {
+        if (String(payment.reference || '') !== String(order.getOrderNo()) || !ckoHelper.isOwnSitePayment(payment)) {
             return false;
         }
 
@@ -536,6 +554,13 @@ var orderGuard = {
      * @returns {boolean} True when Checkout.com accepted the reversal
      */
     reversePayment: function(payment, orderNo) {
+        // Never another site's payment that happens to carry the same order number
+        if (!ckoHelper.isOwnSitePayment(payment)) {
+            log.warn('Payment {0} was created by another site: not reversed for order {1}.', payment.id, orderNo);
+
+            return false;
+        }
+
         var captured = payment.status === 'Captured' || payment.status === 'Paid' || payment.status === 'Partially Captured';
         var action = captured ? 'refund' : 'void';
 

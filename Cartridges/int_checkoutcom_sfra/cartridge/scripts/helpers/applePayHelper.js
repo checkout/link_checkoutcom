@@ -49,7 +49,7 @@ var applePayHelper = {
         if (tokenResponse && Object.prototype.hasOwnProperty.call(tokenResponse, 'token')) {
             var cardBin;
             var madaCard;
-            var metadata;
+            var metadata = ckoHelper.getMetadata({}, processorId);
             if (tokenResponse.bin) {
                 cardBin = tokenResponse.bin;
                 madaCard = ckoHelper.isMadaCard(cardBin, { type: 'applePay' });
