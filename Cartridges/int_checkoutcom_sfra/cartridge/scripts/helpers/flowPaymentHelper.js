@@ -231,7 +231,7 @@ var flowPaymentHelper = {
 
         // A pending payment (Multibanco, a bank transfer) has not paid yet: the
         // order is not exported until a webhook confirms the capture
-        var placed = orderGuard.placeOrder(order, null, { awaitingPayment: isPending });
+        var placed = orderGuard.placeOrder(order, null, { awaitingPayment: isPending, payment: payment });
 
         if (placed.error) {
             // Not placed: the order is failed first, and only then are the

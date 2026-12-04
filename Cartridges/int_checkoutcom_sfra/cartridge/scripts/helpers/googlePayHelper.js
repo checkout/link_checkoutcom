@@ -111,6 +111,7 @@ var googlePayHelper = {
         var result = {
             error: !ckoHelper.paymentSuccess(gatewayResponse),
             redirectUrl: false,
+            riskFlagged: !!gatewayResponse && !!gatewayResponse.risk && gatewayResponse.risk.flagged === true,
         };
 
         // Update customer data

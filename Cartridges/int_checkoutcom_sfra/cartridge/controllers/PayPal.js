@@ -328,7 +328,7 @@ server.post('ExpressCheckout', server.middleware.https, csrfProtection.validateA
     }
 
     // A pending PayPal payment: placed, but not exported until it is paid
-    var placeOrderResult = orderGuard.placeOrder(order, fraudDetectionStatus, { awaitingPayment: !!handlePaymentResult.awaitingPayment });
+    var placeOrderResult = orderGuard.placeOrder(order, fraudDetectionStatus, { awaitingPayment: !!handlePaymentResult.awaitingPayment, riskFlagged: !!handlePaymentResult.riskFlagged });
 
     if (placeOrderResult.error) {
         // Not placed: failed first, and only then is its payment released (one

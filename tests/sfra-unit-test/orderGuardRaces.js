@@ -234,6 +234,51 @@ describe('orderGuard: placing an order once', function() {
     });
 });
 
+describe('orderGuard: a payment flagged by a Checkout.com risk rule', function() {
+    it('places the order not confirmed and records the flag, with no webhook', function() {
+        var order = makeOrder();
+        var env = fakes({ '00001': order });
+
+        loadGuard(env).placeOrder(order, null, { payment: { id: 'pay_1', status: 'Authorized', risk: { flagged: true } } });
+
+        assert.deepEqual(env.calls.placed, ['00001']);
+        assert.equal(order.confirmationStatus, ORDER.CONFIRMATION_STATUS_NOTCONFIRMED);
+        assert.isTrue(order.custom.ckoFraudFlagged);
+        assert.equal(order.exportStatus, ORDER.EXPORT_STATUS_READY);
+    });
+
+    it('takes the flag of the response the placing request received (card, wallets, PayPal, Klarna)', function() {
+        var order = makeOrder();
+        var env = fakes({ '00001': order });
+
+        loadGuard(env).placeOrder(order, { status: 'success' }, { riskFlagged: true });
+
+        assert.equal(order.confirmationStatus, ORDER.CONFIRMATION_STATUS_NOTCONFIRMED);
+        assert.isTrue(order.custom.ckoFraudFlagged);
+    });
+
+    it('a later capture or return never confirms it', function() {
+        var order = makeOrder();
+        var env = fakes({ '00001': order });
+        var guard = loadGuard(env);
+
+        guard.placeOrder(order, null, { riskFlagged: true });
+
+        assert.equal(guard.confirmationStatusFor(order), ORDER.CONFIRMATION_STATUS_NOTCONFIRMED);
+        assert.equal(guard.confirmationStatusFor(order, null, { risk: { flagged: false } }), ORDER.CONFIRMATION_STATUS_NOTCONFIRMED);
+    });
+
+    it('an unflagged payment confirms the order as before', function() {
+        var order = makeOrder();
+        var env = fakes({ '00001': order });
+
+        loadGuard(env).placeOrder(order, null, { payment: { id: 'pay_1', status: 'Authorized', risk: { flagged: false } } });
+
+        assert.equal(order.confirmationStatus, ORDER.CONFIRMATION_STATUS_CONFIRMED);
+        assert.isUndefined(order.custom.ckoFraudFlagged);
+    });
+});
+
 describe('orderGuard: failing only an open order', function() {
     it('fails an open order and leaves a placed one alone', function() {
         var open = makeOrder();

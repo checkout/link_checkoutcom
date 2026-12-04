@@ -93,6 +93,7 @@ var payPalHelper = {
         if (orderGuard.isPaymentFor(order, payment, { allowPending: true })) {
             // A pending payment has not paid yet: the order is not exported until it is
             result.awaitingPayment = payment.status === 'Pending'; // eslint-disable-line no-param-reassign
+            result.riskFlagged = orderGuard.isRiskFlagged(payment); // eslint-disable-line no-param-reassign
 
             return result;
         }

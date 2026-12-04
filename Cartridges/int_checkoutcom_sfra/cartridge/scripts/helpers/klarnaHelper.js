@@ -73,6 +73,8 @@ var klarnaHelper = {
                     if (ckoHelper.paymentResponseValidation(verifyServiceResponse) && verifyServiceResponse.amount) {
                         // Approved and paid, for this order, in its amount and currency
                         if (orderGuard.isPaymentFor(order, verifyServiceResponse)) {
+                            responseData.riskFlagged = orderGuard.isRiskFlagged(verifyServiceResponse);
+
                             return responseData;
                         }
                         errorMessage = 'Klarna payment ' + transactionID + ' (' + verifyServiceResponse.amount + ' ' + verifyServiceResponse.currency + ', ' + verifyServiceResponse.status + ') does not pay the order ' + order.orderNo + ' (' + ckoHelper.getAmount(order) + ' ' + order.getCurrencyCode() + '). Released.';

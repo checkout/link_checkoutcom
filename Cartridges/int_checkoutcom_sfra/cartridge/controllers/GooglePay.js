@@ -225,7 +225,7 @@ server.post('ExpressCheckout', server.middleware.https, csrfProtection.validateA
         return next();
     }
 
-    var placeOrderResult = orderGuard.placeOrder(order, fraudDetectionStatus);
+    var placeOrderResult = orderGuard.placeOrder(order, fraudDetectionStatus, { riskFlagged: !!handlePaymentResult.riskFlagged });
 
     if (placeOrderResult.error) {
         // Not placed: failed first, and only then is its payment released (one

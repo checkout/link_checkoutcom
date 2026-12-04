@@ -109,14 +109,25 @@ var orderGuard = {
     },
 
     /**
+     * Whether Checkout.com's risk rules flagged a payment (its response, or the
+     * payment read back): the order it pays waits for a review.
+     * @param {Object} payment The payment
+     * @returns {boolean} True when the payment is flagged
+     */
+    isRiskFlagged: function(payment) {
+        return !!payment && typeof payment === 'object' && !!payment.risk && payment.risk.flagged === true;
+    },
+
+    /**
      * The confirmation status an order may be given automatically: a flagged
      * order stays not confirmed until the merchant confirms it.
      * @param {dw.order.Order} order The order
      * @param {Object} [fraudDetectionStatus] The fraud hook result of this request
+     * @param {Object} [payment] The payment the order is placed with
      * @returns {number} The confirmation status
      */
-    confirmationStatusFor: function(order, fraudDetectionStatus) {
-        var flagged = (fraudDetectionStatus && fraudDetectionStatus.status === 'flag') || this.isFraudFlagged(order);
+    confirmationStatusFor: function(order, fraudDetectionStatus, payment) {
+        var flagged = (fraudDetectionStatus && fraudDetectionStatus.status === 'flag') || this.isFraudFlagged(order) || this.isRiskFlagged(payment);
 
         return flagged ? Order.CONFIRMATION_STATUS_NOTCONFIRMED : Order.CONFIRMATION_STATUS_CONFIRMED;
     },
@@ -153,12 +164,16 @@ var orderGuard = {
      * failure means (it usually releases the payment and fails the order).
      * @param {dw.order.Order} order The order
      * @param {Object} [fraudDetectionStatus] The fraud hook result: 'flag' leaves the order not confirmed
-     * @param {Object} [options] awaitingPayment: the payment is pending, so the order is not exported until it is paid
+     * @param {Object} [options] awaitingPayment: the payment is pending, so the order is not exported until it is paid;
+     *     payment (or riskFlagged): the payment it is placed with, whose Checkout.com risk flag keeps it not confirmed
      * @returns {Object} error, alreadyPlaced (placed by another request), closed (failed or cancelled)
      */
     placeOrder: function(order, fraudDetectionStatus, options) {
         var current = this.reload(order);
         var lastError = null;
+        // Flagged by a Checkout.com risk rule: recorded on the order as it is
+        // placed, not only when the payment_approved webhook arrives
+        var riskFlagged = !!options && (options.riskFlagged === true || this.isRiskFlagged(options.payment));
 
         // Twice at most: a webhook writing a note or an instrument on the open
         // order at the same moment (optimistic locking) is not a reason to give
@@ -191,6 +206,10 @@ var orderGuard = {
 
                 // As the SFRA placeOrder: an order flagged by fraud detection (now,
                 // when it was created, or by a Checkout.com risk rule) is not confirmed
+                if (riskFlagged) {
+                    this.setFraudFlagged(current);
+                }
+
                 current.setConfirmationStatus(this.confirmationStatusFor(current, fraudDetectionStatus));
                 current.setExportStatus(options && options.awaitingPayment
                     ? Order.EXPORT_STATUS_NOTEXPORTED

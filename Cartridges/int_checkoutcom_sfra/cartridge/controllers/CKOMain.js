@@ -309,7 +309,7 @@ function settleRedirect(req, res, verified) {
 
     // A pending payment (Tamara, Alipay+) has not paid yet: the order is not
     // exported until a webhook confirms it
-    var placed = orderGuard.placeOrder(order, null, { awaitingPayment: payment.status === 'Pending' });
+    var placed = orderGuard.placeOrder(order, null, { awaitingPayment: payment.status === 'Pending', payment: payment });
 
     if (placed.error) {
         if (placed.closed) {
@@ -398,7 +398,7 @@ function settlePolledOrder(res, order, notification, paymentMethodId, mailbox) {
     // Once only: a concurrent poll placing it first is a success. A payment
     // not captured yet is not exported until its capture webhook
     var paid = payment.status === 'Captured' || payment.status === 'Paid';
-    var placeOrderResult = orderGuard.placeOrder(order, null, { awaitingPayment: !paid });
+    var placeOrderResult = orderGuard.placeOrder(order, null, { awaitingPayment: !paid, payment: payment });
 
     if (placeOrderResult.error) {
         // Not placed, and not by anyone else: fail the order, and only then

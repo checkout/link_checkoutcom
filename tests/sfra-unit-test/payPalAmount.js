@@ -63,7 +63,7 @@ describe('payPalHelper', function() {
             getFormattedPrice: function(value) { return String(Math.round(Number(value) * 100)); },
         });
         var real = realOrderGuard(ckoHelper);
-        orderGuard = { reversePayment: sinon.spy(), reverseStrayPayments: sinon.spy(), isPaymentFor: real.isPaymentFor, isPaidAmount: real.isPaidAmount, isLive: real.isLive };
+        orderGuard = { reversePayment: sinon.spy(), reverseStrayPayments: sinon.spy(), isPaymentFor: real.isPaymentFor, isPaidAmount: real.isPaidAmount, isLive: real.isLive, isRiskFlagged: real.isRiskFlagged };
         helper = proxyquire(CARTRIDGE + '/scripts/helpers/payPalHelper', {
             'dw/system/Transaction': {},
             'dw/order/BasketMgr': {},

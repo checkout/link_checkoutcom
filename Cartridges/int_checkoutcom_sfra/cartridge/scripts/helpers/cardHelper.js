@@ -62,6 +62,7 @@ var cardHelper = {
             error: !ckoHelper.paymentSuccess(gatewayResponse),
             redirectUrl: false,
             transactionID: gatewayResponse ? gatewayResponse.id : null,
+            riskFlagged: !!gatewayResponse && !!gatewayResponse.risk && gatewayResponse.risk.flagged === true,
         };
 
         // Handle the response
