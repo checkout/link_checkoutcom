@@ -524,9 +524,12 @@ var ckoHelper = {
      * @returns {number} The conversion factor
      */
     getCkoFormatedValue: function(currency) {
-        if (ckoCurrencyConfig.x1.currencies.match(currency)) {
+        // Whole codes only: a substring match would accept partial codes
+        var code = String(currency || '').toUpperCase();
+
+        if (ckoCurrencyConfig.x1.currencies.split(' ').indexOf(code) !== -1) {
             return ckoCurrencyConfig.x1.multiple;
-        } else if (ckoCurrencyConfig.x1000.currencies.match(currency)) {
+        } else if (ckoCurrencyConfig.x1000.currencies.split(' ').indexOf(code) !== -1) {
             return ckoCurrencyConfig.x1000.multiple;
         }
         return 100;
