@@ -68,6 +68,32 @@ function getReturnOrderNo(querystring) {
 }
 
 /**
+ * Whether an order is the requesting shopper's: the Flow order of this
+ * session, or an order of the session's customer (a guest keeps the same
+ * customer for the session). A return URL is only a link, which anyone can
+ * send to anyone: only the order's own shopper may have it failed, its basket
+ * restored, or see its confirmation page (and its token).
+ * @param {Object} req The request
+ * @param {dw.order.Order} order The order
+ * @returns {boolean} True for the shopper's own order
+ */
+function isShoppersOrder(req, order) {
+    if (!order) {
+        return false;
+    }
+
+    // eslint-disable-next-line no-undef
+    if (session.privacy.ckoFlowOrderNo && session.privacy.ckoFlowOrderNo === order.getOrderNo()) {
+        return true;
+    }
+
+    var owner = order.getCustomer ? order.getCustomer() : null;
+    var current = req && req.currentCustomer ? req.currentCustomer.raw : null;
+
+    return !!owner && !!current && owner.getID() === current.ID;
+}
+
+/**
  * Build the JSON payload that sends the shopper back to the payment step after a
  * Flow payment could not be settled.
  * @returns {Object} The error response payload
@@ -312,14 +338,19 @@ server.get('HandleReturn', server.middleware.https, function(req, res, next) {
         ? flowPaymentHelper.resolveReturnOrder(paymentId, returnOrderNo)
         : { order: null, payment: null };
     var order = resolved.order;
+    var owned = true;
     var result;
 
     if (order) {
-        result = flowPaymentHelper.completeOrder(order, paymentId, resolved.payment);
+        // Another shopper's order (a link opened elsewhere) can only be placed
+        // by its own verified payment: never failed, nor its basket restored here
+        owned = isShoppersOrder(req, order);
+        result = flowPaymentHelper.completeOrder(order, paymentId, resolved.payment, { owned: owned });
     } else {
         // Placed first by Complete (or an earlier visit of this URL)
         var placed = resolved.payment ? flowPaymentHelper.getPlacedFlowOrder(resolved.payment.reference) : null;
 
+        owned = !placed || isShoppersOrder(req, placed);
         result = placed ? flowPaymentHelper.settlePlacedOrder(placed, resolved.payment) : null;
 
         if (!result && releaseLatePayment(resolved.payment)) {
@@ -329,6 +360,22 @@ server.get('HandleReturn', server.middleware.https, function(req, res, next) {
 
             return next();
         }
+    }
+
+    if (!owned) {
+        // Placed (or kept open) for its own shopper, who gets the confirmation
+        // email; this request is not shown the order, and keeps its own session
+        if (result && !result.error && !result.alreadyPlaced) {
+            flowPaymentHelper.sendConfirmationEmail(result.order, req.locale.id);
+        }
+
+        if (result && result.error && !result.unverified) {
+            paymentHelper.getFailurePageRedirect(res);
+        } else {
+            paymentHelper.getUnverifiedPageRedirect(res);
+        }
+
+        return next();
     }
 
     if (!result) {

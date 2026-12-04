@@ -292,6 +292,49 @@ describe('Return lookups: CKOFlow HandleReturn / HandleFail', function() {
         assert.isTrue(flowPaymentHelper.resolveReturnOrder.calledWith(PAYMENT_ID, '00001'));
     });
 
+    describe('an order of another shopper', function() {
+        var order;
+
+        beforeEach(function() {
+            order = {
+                getOrderNo: function() { return '00001'; },
+                getCustomer: function() { return { getID: function() { return 'owner'; } }; },
+            };
+            flowPaymentHelper.resolveReturnOrder = function() { return { order: order, payment: { id: PAYMENT_ID, reference: '00001' } }; };
+            flowPaymentHelper.sendConfirmationEmail = sinon.spy();
+            flowPaymentHelper.clearSession = sinon.spy();
+            global.session = { privacy: { ckoFlowOrderNo: '00077' } };
+        });
+
+        function open(customerId) {
+            routes.HandleReturn({
+                querystring: { 'cko-payment-id': PAYMENT_ID, ref: '00001', rt: 'rt-00001' },
+                currentCustomer: { raw: { ID: customerId } },
+                locale: { id: 'en_US' },
+                session: { privacyCache: { set: function() {} } },
+            }, {}, function() {});
+        }
+
+        it('is placed by its payment, but this request is not shown its confirmation (nor its token)', function() {
+            flowPaymentHelper.completeOrder = sinon.spy(function() { return { error: false, order: order }; });
+            open('requester');
+
+            assert.deepEqual(flowPaymentHelper.completeOrder.firstCall.args[3], { owned: false });
+            assert.isFalse(paymentHelper.getConfirmationPageRedirect.called);
+            assert.isTrue(paymentHelper.getUnverifiedPageRedirect.calledOnce);
+            assert.isTrue(flowPaymentHelper.sendConfirmationEmail.calledOnce);
+            assert.isFalse(flowPaymentHelper.clearSession.called);
+        });
+
+        it('is confirmed for its own customer', function() {
+            flowPaymentHelper.completeOrder = sinon.spy(function() { return { error: false, order: order }; });
+            open('owner');
+
+            assert.deepEqual(flowPaymentHelper.completeOrder.firstCall.args[3], { owned: true });
+            assert.isTrue(paymentHelper.getConfirmationPageRedirect.calledOnce);
+        });
+    });
+
     it('HandleFail: without a cancel token, an unsigned payment id is not looked up and the order is kept', function() {
         routes.HandleFail({ querystring: { ref: '00001', 'cko-payment-id': PAYMENT_ID } }, {}, function() {});
 

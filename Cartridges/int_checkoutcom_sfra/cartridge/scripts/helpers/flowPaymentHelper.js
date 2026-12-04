@@ -166,10 +166,13 @@ var flowPaymentHelper = {
      * @param {dw.order.Order} order The order instance
      * @param {string} paymentId The payment or payment session id returned by Flow
      * @param {Object} [prefetchedPayment] A payment already read back from the gateway
+     * @param {Object} [options] owned: false for a request that is not the order's shopper
+     *     (the order is then only ever placed by its verified payment: never failed, nor its basket restored)
      * @returns {Object} The result, holding either the placed order or an error
      */
-    completeOrder: function(order, paymentId, prefetchedPayment) {
+    completeOrder: function(order, paymentId, prefetchedPayment, options) {
         var payment = prefetchedPayment || flowHelper.getPaymentDetails(paymentId);
+        var owned = !options || options.owned !== false;
 
         if (!payment) {
             // Not knowing is not a decline: the order stays open for a retry, the
@@ -199,7 +202,9 @@ var flowPaymentHelper = {
                 orderGuard.reversePayment(payment, order.getOrderNo());
             }
 
-            this.failOrder(order);
+            if (owned) {
+                this.failOrder(order);
+            }
 
             return { error: true, order: null };
         }
@@ -208,7 +213,11 @@ var flowPaymentHelper = {
         var isPending = flowHelper.isPending(payment);
 
         if (!isApproved && !isPending) {
-            this.failOrder(order);
+            // A declined attempt: the shopper may retry, so only the order's own
+            // shopper gives the order up
+            if (owned) {
+                this.failOrder(order);
+            }
 
             return { error: true, order: null };
         }
@@ -227,8 +236,11 @@ var flowPaymentHelper = {
         if (placed.error) {
             // Not placed: the order is failed first, and only then are the
             // shopper's funds released (void, or refund when captured). One
-            // placed by a concurrent request keeps its payment
-            this.failAndRelease(placed.order, payment);
+            // placed by a concurrent request keeps its payment. A request that
+            // is not the order's shopper leaves it to a retry or the webhooks
+            if (owned) {
+                this.failAndRelease(placed.order, payment);
+            }
 
             return { error: true, order: null };
         }
@@ -405,12 +417,27 @@ var flowPaymentHelper = {
     restoreBasket: function(order) {
         var current = orderGuard.reload(order);
 
-        if (current && current.getStatus().getValue() === Order.ORDER_STATUS_FAILED) {
+        // Only into the basket of the order's own customer: an order's items,
+        // email and addresses never end up in another shopper's basket
+        if (current && current.getStatus().getValue() === Order.ORDER_STATUS_FAILED && this.isSessionCustomersOrder(current)) {
             // No-op when the shopper already has a basket, so calling this more
             // than once per request cannot duplicate their items.
             ckoHelper.checkAndRestoreBasket(current);
             this.restoreCoupons(current);
         }
+    },
+
+    /**
+     * @param {dw.order.Order} order The order
+     * @returns {boolean} True when the order belongs to the session's customer
+     */
+    isSessionCustomersOrder: function(order) {
+        /* eslint-disable no-undef */
+        var current = typeof customer !== 'undefined' ? customer : null;
+        /* eslint-enable no-undef */
+        var owner = order && order.getCustomer ? order.getCustomer() : null;
+
+        return !!owner && !!current && owner.getID() === current.getID();
     },
 
     /**

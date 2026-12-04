@@ -620,6 +620,88 @@ describe('Flow: completion races (flowPaymentHelper)', function() {
     });
 });
 
+describe('Flow: a return opened by another shopper (flowPaymentHelper)', function() {
+    var restore;
+
+    function loadFlow(env) {
+        restore = sinon.stub();
+
+        return proxyquire(CARTRIDGE + '/scripts/helpers/flowPaymentHelper', Object.assign({}, env.stubs, {
+            'dw/order/BasketMgr': { getCurrentBasket: function() { return null; } },
+            'dw/order/PaymentMgr': { getPaymentMethod: function() { return { getPaymentProcessor: function() { return {}; } }; } },
+            'dw/order/PaymentTransaction': { TYPE_AUTH: 'AUTH', TYPE_CAPTURE: 'CAPTURE' },
+            '*/cartridge/scripts/checkout/checkoutHelpers': {},
+            '*/cartridge/scripts/helpers/ckoHelper': Object.assign({ log: function() {}, checkAndRestoreBasket: restore }, env.stubs['*/cartridge/scripts/helpers/ckoHelper']),
+            '*/cartridge/scripts/helpers/flowHelper': {
+                getPaymentDetails: sinon.stub().returns(null),
+                matchesOrder: function() { return true; },
+                isApproved: function(payment) { return payment.status === 'Authorized' || payment.status === 'Captured'; },
+                isPending: function(payment) { return payment.status === 'Pending'; },
+            },
+            '*/cartridge/scripts/helpers/orderGuard': loadGuard(env),
+            '*/cartridge/config/ckoFlowConfig': flowConfig,
+        }));
+    }
+
+    function ownedOrder(ownerId) {
+        var order = makeOrder({ instruments: [{ method: flowConfig.PAYMENT_METHOD_ID }] });
+
+        order.getCustomer = function() { return { getID: function() { return ownerId; } }; };
+
+        return order;
+    }
+
+    afterEach(function() {
+        delete global.customer;
+    });
+
+    it('a declined payment of another shopper\'s order leaves the order open and this basket unchanged', function() {
+        var order = ownedOrder('owner');
+        var env = fakes({ '00001': order });
+
+        global.customer = { getID: function() { return 'requester'; } };
+
+        var result = loadFlow(env).completeOrder(order, 'pay_1', { id: 'pay_1', status: 'Declined', reference: '00001' }, { owned: false });
+
+        assert.isTrue(result.error);
+        assert.equal(order.status, ORDER.ORDER_STATUS_CREATED);
+        assert.deepEqual(env.calls.failed, []);
+        assert.isFalse(restore.called);
+    });
+
+    it('an approved payment still places another shopper\'s order', function() {
+        var order = ownedOrder('owner');
+        var env = fakes({ '00001': order });
+        var result = loadFlow(env).completeOrder(order, 'pay_1', { id: 'pay_1', status: 'Authorized', reference: '00001', amount: 4500, currency: 'EUR' }, { owned: false });
+
+        assert.isFalse(result.error);
+        assert.deepEqual(env.calls.placed, ['00001']);
+    });
+
+    it('the shopper\'s own declined order is failed and its basket given back', function() {
+        var order = ownedOrder('owner');
+        var env = fakes({ '00001': order });
+
+        global.customer = { getID: function() { return 'owner'; } };
+        loadFlow(env).completeOrder(order, 'pay_1', { id: 'pay_1', status: 'Declined', reference: '00001' });
+
+        assert.deepEqual(env.calls.failed, ['00001']);
+        assert.isTrue(restore.calledOnce);
+    });
+
+    it('a failed order is never restored into the basket of another customer', function() {
+        var order = ownedOrder('owner');
+        var env = fakes({ '00001': order });
+        var helper = loadFlow(env);
+
+        global.customer = { getID: function() { return 'requester'; } };
+        helper.failOrder(order);
+
+        assert.deepEqual(env.calls.failed, ['00001']);
+        assert.isFalse(restore.called);
+    });
+});
+
 describe('Webhooks: stale and out-of-order events (eventsHelper)', function() {
     function loadEvents(env) {
         return proxyquire(CARTRIDGE + '/scripts/helpers/eventsHelper', Object.assign({}, env.stubs, {

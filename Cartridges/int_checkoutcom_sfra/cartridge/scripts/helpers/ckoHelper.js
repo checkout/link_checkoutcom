@@ -1518,7 +1518,7 @@ var ckoHelper = {
 
             gcit = order.giftCertificateLineItems.iterator();
             while (gcit.hasNext()) {
-                gcli = it.next();
+                gcli = gcit.next();
                 newGCLI = basket.createGiftCertificateLineItem(gcli.priceValue, gcli.recipientEmail);
 
                 newGCLI.setMessage(gcli.message);
