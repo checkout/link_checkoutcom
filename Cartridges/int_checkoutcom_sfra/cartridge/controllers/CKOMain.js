@@ -1259,6 +1259,93 @@ server.post('ProcessAchPayment', server.middleware.https, csrfProtection.validat
     return next();
 });
 
+/**
+ * Places an Apple Pay order (the redirect of the paymentAuthorized.placeOrder
+ * hook): only the shopper's own order, with its token, and only once the
+ * payment recorded on it, read back from Checkout.com, pays it. A flag of the
+ * fraud hook, recorded before the payment, leaves the order not confirmed.
+ * An order that cannot be placed is failed, and only then is its payment released.
+ * @returns {string} The controller response
+ */
+server.get('ApplePayConfirm', server.middleware.https, function(req, res, next) {
+    var order = OrderMgr.getOrder(req.querystring.ID);
+
+    if (!order || !req.querystring.token || order.orderToken !== req.querystring.token || !isShoppersOrder(req, order)
+        || order.getPaymentInstruments('CHECKOUTCOM_APPLE_PAY').toArray().length === 0) {
+        paymentHelper.getFailurePageRedirect(res);
+
+        return next();
+    }
+
+    if (orderGuard.isPlaced(order)) {
+        paymentHelper.getConfirmationPageRedirect(res, order);
+
+        return next();
+    }
+
+    if (!orderGuard.isOpen(order)) {
+        paymentHelper.getFailurePageRedirect(res);
+
+        return next();
+    }
+
+    var paymentId = recordedPaymentId(order, 'CHECKOUTCOM_APPLE_PAY');
+    var payment = paymentId ? orderGuard.readPayment(paymentId) : null;
+
+    if (!payment) {
+        // Not known, or Checkout.com could not be asked: never a decline
+        paymentHelper.getUnverifiedPageRedirect(res);
+
+        return next();
+    }
+
+    if (!orderGuard.isPaymentFor(order, payment)) {
+        Logger.getLogger('checkoutcom').warn('Apple Pay order {0}: payment {1} ({2}) does not pay it.', order.orderNo, payment.id, payment.status);
+
+        if (orderGuard.failAndRelease(order, payment)) {
+            ckoHelper.checkAndRestoreBasket(order);
+        }
+
+        paymentHelper.getFailurePageRedirect(res);
+
+        return next();
+    }
+
+    var placed = orderGuard.placeOrder(order, null, { payment: payment });
+
+    if (placed.error) {
+        if (orderGuard.failAndRelease(placed.order, payment)) {
+            ckoHelper.checkAndRestoreBasket(placed.order);
+        }
+
+        paymentHelper.getFailurePageRedirect(res);
+
+        return next();
+    }
+
+    try {
+        Transaction.wrap(function() {
+            if (payment.status === 'Captured') {
+                placed.order.setPaymentStatus(placed.order.PAYMENT_STATUS_PAID);
+            }
+        });
+    } catch (e) {
+        Logger.getLogger('checkoutcom').warn('Apple Pay order {0}: payment status not updated after placement: {1}', placed.order.orderNo, e.message);
+    }
+
+    if (!placed.alreadyPlaced && placed.order.getCustomerEmail()) {
+        try {
+            require('*/cartridge/scripts/checkout/checkoutHelpers').sendConfirmationEmail(placed.order, req.locale.id);
+        } catch (e) {
+            Logger.getLogger('checkoutcom').error('Apple Pay order {0}: confirmation email not sent: {1}', placed.order.orderNo, e.message);
+        }
+    }
+
+    paymentHelper.getConfirmationPageRedirect(res, placed.order);
+
+    return next();
+});
+
 /*
  * Module exports
  */

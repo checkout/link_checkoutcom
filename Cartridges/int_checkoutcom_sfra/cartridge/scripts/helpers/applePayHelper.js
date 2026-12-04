@@ -124,6 +124,8 @@ var applePayHelper = {
         var result = {
             error: !ckoHelper.paymentSuccess(gatewayResponse),
             redirectUrl: false,
+            transactionID: gatewayResponse && typeof gatewayResponse === 'object' ? gatewayResponse.id || null : null,
+            payment: gatewayResponse && typeof gatewayResponse === 'object' ? gatewayResponse : null,
         };
 
         // Update customer data
