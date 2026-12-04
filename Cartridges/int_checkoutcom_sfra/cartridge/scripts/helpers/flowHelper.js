@@ -371,8 +371,8 @@ var flowHelper = {
                 enabled: ckoHelper.getValue(constants.CKO_ENABLE_RISK_FLAG) === true,
             },
             '3ds': ckoHelper.get3Ds(),
-            success_url: URLUtils.https('CKOFlow-HandleReturn').toString(),
-            failure_url: URLUtils.https('CKOFlow-HandleFail').toString(),
+            success_url: ckoHelper.getReturnUrl('CKOFlow-HandleReturn', order.getOrderNo()),
+            failure_url: ckoHelper.getReturnUrl('CKOFlow-HandleFail', order.getOrderNo()),
         };
 
         // The shipment is optional: digital only baskets have no shipping address.
@@ -445,15 +445,16 @@ var flowHelper = {
     /**
      * Read a payment back from the gateway (GET /payments/{id}).
      * @param {string} paymentId The payment or payment session id
+     * @param {Object} [options] returnRoute: looked up for a return URL, on the service of the return routes
      * @returns {Object|null} The payment data, or null when it cannot be read
      */
-    getPaymentDetails: function(paymentId) {
+    getPaymentDetails: function(paymentId, options) {
         if (!paymentId) {
             return null;
         }
 
-        var serviceId = flowConfig.VERIFY_SERVICE_PREFIX
-            + ckoHelper.getValue(constants.CKO_MODE) + '.service';
+        var prefix = options && options.returnRoute ? flowConfig.RETURN_VERIFY_SERVICE_PREFIX : flowConfig.VERIFY_SERVICE_PREFIX;
+        var serviceId = prefix + ckoHelper.getValue(constants.CKO_MODE) + '.service';
 
         var payment = ckoHelper.gatewayClientRequest(serviceId, { paymentToken: paymentId }, 'GET');
 

@@ -88,43 +88,65 @@ function isReturnSuccess(order, payment) {
 }
 
 /**
- * Read back the payment a gateway redirect is about, and load its order. With a
- * cko-session-id the payment is fetched by id; without one it is found by the
- * order reference: the query string itself is never trusted.
+ * Read back the payment a gateway redirect is about, and load its order.
+ *
+ * Only a return URL this site issued for an order is looked up: it carries
+ * the order number (ref) and a value only the storefront can compute (rt).
+ * Anything else, including made-up or malformed payment ids, is answered
+ * without calling Checkout.com, so anonymous requests cannot exhaust the
+ * verification service. The lookup runs on a service of its own.
+ *
+ * With a cko-session-id the payment is fetched by id; without one it is found
+ * by the order reference: the query string itself is never trusted, and the
+ * payment must be for the order the URL was issued for.
  * @param {Object} querystring The redirect query string
  * @returns {Object} payment, order, unverified (Checkout.com could not be asked)
  */
 function verifyRedirect(querystring) {
+    var none = { payment: null, order: null, unverified: false };
+    var signedRef = querystring.ref ? String(querystring.ref) : null;
+    // A payment context created before its order (Tabby) returns with a value
+    // of the shopper's own session instead
+    var ref = ckoHelper.isReturnToken(signedRef, querystring.rt)
+        ? signedRef
+        : ckoHelper.getContextReturnOrder(querystring.ctx);
+
+    if (!ref) {
+        Logger.getLogger('checkoutcom').warn('Return request without a valid return token: not looked up.');
+
+        return none;
+    }
+
     var mode = ckoHelper.getValue(constants.CKO_MODE);
-    var verifyService = 'cko.verify.charges.' + mode + '.service';
+    var verifyService = 'cko.verify.returns.' + mode + '.service';
     var payment = null;
+    var byReference = false;
 
     if (querystring['cko-session-id']) {
+        if (!ckoHelper.isGatewayId(String(querystring['cko-session-id']))) {
+            Logger.getLogger('checkoutcom').warn('Return for order {0} with a malformed cko-session-id: not looked up.', ref);
+
+            return none;
+        }
+
         payment = ckoHelper.gatewayClientRequest(verifyService, { paymentToken: querystring['cko-session-id'] });
-    } else if (querystring.reference) {
-        var found = orderGuard.findPayments(querystring.reference);
+    } else {
+        if (querystring.reference && String(querystring.reference) !== ref) {
+            return none;
+        }
+
+        var found = orderGuard.findPayments(ref, verifyService);
 
         if (!found.ok) {
             return { payment: null, order: null, unverified: true };
         }
 
         if (found.payments.length === 0) {
-            return { payment: null, order: OrderMgr.getOrder(querystring.reference), unverified: false, byReference: true };
+            return { payment: null, order: OrderMgr.getOrder(ref), unverified: false, byReference: true };
         }
 
         payment = ckoHelper.gatewayClientRequest(verifyService, { paymentToken: found.payments[0].id });
-
-        if (payment && typeof payment === 'object' && payment.reference) {
-            if (!ckoHelper.isOwnSitePayment(payment)) {
-                return { payment: null, order: null, unverified: false };
-            }
-
-            // A reference is guessable: it may place an order its payment pays,
-            // never fail one
-            return { payment: payment, order: OrderMgr.getOrder(payment.reference), unverified: false, byReference: true };
-        }
-    } else {
-        return { payment: null, order: null, unverified: false };
+        byReference = true;
     }
 
     if (!payment || typeof payment !== 'object' || !payment.reference) {
@@ -135,10 +157,18 @@ function verifyRedirect(querystring) {
         // Another site's payment with an order number that also exists here
         Logger.getLogger('checkoutcom').warn('Return for payment {0} of another site: ignored.', payment.id);
 
-        return { payment: null, order: null, unverified: false };
+        return none;
     }
 
-    return { payment: payment, order: OrderMgr.getOrder(payment.reference), unverified: false };
+    if (String(payment.reference) !== ref) {
+        Logger.getLogger('checkoutcom').warn('Return for order {0} names payment {1} of order {2}: ignored.', ref, payment.id, payment.reference);
+
+        return none;
+    }
+
+    // A reference alone is not the gateway's redirect for a payment: it may
+    // place an order its payment pays, never fail one
+    return { payment: payment, order: OrderMgr.getOrder(payment.reference), unverified: false, byReference: byReference };
 }
 
 /**

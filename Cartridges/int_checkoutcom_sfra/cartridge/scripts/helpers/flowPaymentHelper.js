@@ -80,13 +80,20 @@ var flowPaymentHelper = {
      * only ever reaches the storefront through the gateway redirect, and only an
      * unplaced Flow order is accepted.
      * @param {string} paymentId The payment id from the redirect
-     * @returns {Object} The resolved order and payment
+     * @param {string} orderNo The order the return URL was issued for (its signed ref)
+     * @returns {Object} The resolved order and payment; mismatch when the payment is for another order
      */
-    resolveReturnOrder: function(paymentId) {
-        var payment = flowHelper.getPaymentDetails(paymentId);
+    resolveReturnOrder: function(paymentId, orderNo) {
+        var payment = flowHelper.getPaymentDetails(paymentId, { returnRoute: true });
 
         if (!payment) {
             return { order: null, payment: null };
+        }
+
+        if (String(payment.reference || '') !== String(orderNo)) {
+            Logger.getLogger('checkoutcom').warn('Flow return for order {0} names payment {1} of order {2}: ignored.', orderNo, payment.id, payment.reference);
+
+            return { order: null, payment: null, mismatch: true };
         }
 
         var order = this.getSessionOrder(payment.reference);

@@ -262,7 +262,7 @@ describe('Site binding: CKOMain return and webhook', function() {
      * @returns {Object} The shopper's return request
      */
     function request() {
-        return { querystring: { 'cko-session-id': 'sid_1' }, currentCustomer: { raw: { ID: 'shopper' } } };
+        return { querystring: { 'cko-session-id': 'sid_y3oqhf46pyzuxjbcn2giaqnb44', ref: '00001', rt: 'rt-00001' }, currentCustomer: { raw: { ID: 'shopper' } } };
     }
 
     it('another site\'s paid payment never places this site\'s order with the same number', function() {

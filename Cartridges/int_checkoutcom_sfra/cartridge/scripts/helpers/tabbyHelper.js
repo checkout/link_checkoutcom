@@ -1,7 +1,6 @@
 'use strict';
 
 /* API Includes */
-var URLUtils = require('dw/web/URLUtils');
 var Logger = require('dw/system/Logger').getLogger('ckoPayments');
 var Site = require('dw/system/Site');
 
@@ -64,8 +63,10 @@ function buildContextRequest(basket) {
             locale: ckoHelper.getLanguage(),
         },
         processing_channel_id: Site.getCurrent().getCustomPreferenceValue('ckoProcessingChannelId'),
-        success_url: URLUtils.https('CKOMain-HandleReturn').toString(),
-        failure_url: URLUtils.https('CKOMain-HandleFail').toString(),
+        // Created before the order exists: the return URLs carry a value of
+        // the shopper's session, tied to the order when it is authorized
+        success_url: ckoHelper.getContextReturnUrl('CKOMain-HandleReturn'),
+        failure_url: ckoHelper.getContextReturnUrl('CKOMain-HandleFail'),
     };
 }
 

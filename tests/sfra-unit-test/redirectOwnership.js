@@ -14,6 +14,9 @@ var withSiteMarker = require('../support/siteMarker').withSiteMarker;
 var CARTRIDGE = '../../Cartridges/int_checkoutcom_sfra/cartridge';
 var constants = require(CARTRIDGE + '/config/constants');
 
+// A well-formed 3DS session id, as Checkout.com appends it
+var SESSION_ID = 'sid_y3oqhf46pyzuxjbcn2giaqnb44';
+
 /**
  * The real orderGuard payment checks (isPaidAmount, isPaymentFor, isLive), over the given ckoHelper.
  * @param {Object} ckoHelper The ckoHelper fake (getAmount, getFormattedPrice)
@@ -84,7 +87,7 @@ describe('CKOMain redirect ownership', function() {
      * @returns {Object} A request for the order's redirect
      */
     function request(customerId) {
-        return { querystring: { reference: 'ORDER-1' }, currentCustomer: { raw: { ID: customerId } } };
+        return { querystring: { ref: 'ORDER-1', rt: 'rt-ORDER-1' }, currentCustomer: { raw: { ID: customerId } } };
     }
 
     beforeEach(function() {
@@ -152,7 +155,7 @@ describe('CKOMain redirect ownership', function() {
     });
 
     it('fails the shopper\'s own declined order and restores the basket, on the gateway\'s redirect', function() {
-        routes.HandleFail({ querystring: { 'cko-session-id': 'sid_1' }, currentCustomer: { raw: { ID: 'victim' } } }, {}, function() {});
+        routes.HandleFail({ querystring: { 'cko-session-id': SESSION_ID, ref: 'ORDER-1', rt: 'rt-ORDER-1' }, currentCustomer: { raw: { ID: 'victim' } } }, {}, function() {});
 
         assert.isTrue(orderGuard.failOrder.calledOnce);
         assert.isTrue(ckoHelper.checkAndRestoreBasket.calledOnce);
@@ -289,7 +292,7 @@ describe('CKOMain redirect: a placement failure never reverses a payment a concu
     });
 
     it('the shopper\'s own order: failed first, and nothing reversed when a concurrent request placed it', function() {
-        routes.HandleReturn({ querystring: { 'cko-session-id': 'sid_1' }, currentCustomer: { raw: { ID: 'shopper' } } }, {}, function() {});
+        routes.HandleReturn({ querystring: { 'cko-session-id': SESSION_ID, ref: 'ORDER-1', rt: 'rt-ORDER-1' }, currentCustomer: { raw: { ID: 'shopper' } } }, {}, function() {});
 
         assert.isTrue(orderGuard.failAndRelease.calledOnce);
         assert.isFalse(orderGuard.reversePayment.called);
@@ -298,7 +301,7 @@ describe('CKOMain redirect: a placement failure never reverses a payment a concu
     });
 
     it('another shopper\'s request (no session cookie) neither fails the order nor reverses its payment', function() {
-        routes.HandleReturn({ querystring: { 'cko-session-id': 'sid_1' }, currentCustomer: { raw: { ID: 'someone-else' } } }, {}, function() {});
+        routes.HandleReturn({ querystring: { 'cko-session-id': SESSION_ID, ref: 'ORDER-1', rt: 'rt-ORDER-1' }, currentCustomer: { raw: { ID: 'someone-else' } } }, {}, function() {});
 
         assert.isFalse(orderGuard.failAndRelease.called);
         assert.isFalse(orderGuard.failOrder.called);

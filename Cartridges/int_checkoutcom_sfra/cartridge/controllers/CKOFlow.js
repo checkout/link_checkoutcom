@@ -47,11 +47,24 @@ function getReturnedPaymentId(querystring) {
 
     keys.forEach(function(key) {
         if (!found && querystring[key]) {
-            found = querystring[key];
+            found = String(querystring[key]);
         }
     });
 
-    return found;
+    // A made-up or malformed id is never sent to Checkout.com
+    return found && ckoHelper.isGatewayId(found) ? found : null;
+}
+
+/**
+ * Whether a gateway redirect comes from a return URL this site issued for an
+ * order (its signed ref): only then is the payment looked up.
+ * @param {Object} querystring The request query string
+ * @returns {string|null} The order number the URL was issued for, or null
+ */
+function getReturnOrderNo(querystring) {
+    var ref = querystring.ref ? String(querystring.ref) : null;
+
+    return ckoHelper.isReturnToken(ref, querystring.rt) ? ref : null;
 }
 
 /**
@@ -219,6 +232,13 @@ server.post('Complete', server.middleware.https, csrfProtection.validateAjaxRequ
     var order = flowPaymentHelper.getSessionOrder(req.form.orderNo);
     var result;
 
+    if (!ckoHelper.isGatewayId(String(req.form.paymentId || ''))) {
+        // Never sent to Checkout.com; the order stays as it is
+        res.json(getPaymentErrorPayload());
+
+        return next();
+    }
+
     if (order) {
         result = flowPaymentHelper.completeOrder(order, req.form.paymentId);
     } else {
@@ -284,9 +304,12 @@ server.post('Complete', server.middleware.https, csrfProtection.validateAjaxRequ
  * shopper offsite, such as iDEAL, Klarna or Multibanco.
  */
 server.get('HandleReturn', server.middleware.https, function(req, res, next) {
-    var paymentId = getReturnedPaymentId(req.querystring);
+    // Only a return URL this site issued, with a well-formed payment id, is
+    // looked up: anything else is answered without calling Checkout.com
+    var returnOrderNo = getReturnOrderNo(req.querystring);
+    var paymentId = returnOrderNo ? getReturnedPaymentId(req.querystring) : null;
     var resolved = paymentId
-        ? flowPaymentHelper.resolveReturnOrder(paymentId)
+        ? flowPaymentHelper.resolveReturnOrder(paymentId, returnOrderNo)
         : { order: null, payment: null };
     var order = resolved.order;
     var result;
@@ -313,7 +336,7 @@ server.get('HandleReturn', server.middleware.https, function(req, res, next) {
             'Flow return received without a resolvable order or payment id.'
         );
 
-        if (paymentId && !resolved.payment) {
+        if (paymentId && !resolved.payment && !resolved.mismatch) {
             // The payment could not be read back: not a decline
             paymentHelper.getUnverifiedPageRedirect(res);
         } else {
@@ -358,7 +381,9 @@ server.get('HandleFail', server.middleware.https, function(req, res, next) {
     // (its token) or from the gateway's redirect for this order (a payment id
     // that Checkout.com confirms was made for it)
     if (order && !flowPaymentHelper.isCancelToken(req.querystring.ct, order.getOrderNo())) {
-        var returned = flowHelper.getPaymentDetails(getReturnedPaymentId(req.querystring));
+        // Looked up only for a failure URL this site issued for the order
+        var returnedId = getReturnOrderNo(req.querystring) === order.getOrderNo() ? getReturnedPaymentId(req.querystring) : null;
+        var returned = returnedId ? flowHelper.getPaymentDetails(returnedId, { returnRoute: true }) : null;
 
         if (!returned || returned.reference !== order.getOrderNo()) {
             Logger.getLogger('checkoutcom').warn('Flow HandleFail for order {0} without a cancel token or a payment of the order: the order is kept.', order.getOrderNo());

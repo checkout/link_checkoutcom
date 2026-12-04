@@ -289,7 +289,7 @@ describe('Tabby: a payment context is charged only for the order total it was cr
         var processor = proxyquire(CARTRIDGE + '/scripts/hooks/payment/processor/CHECKOUTCOM_TABBY', {
             'dw/order/OrderMgr': { getOrder: function() { return order; } },
             'dw/system/Transaction': { wrap: function(fn) { fn(); } },
-            '*/cartridge/scripts/helpers/ckoHelper': Object.assign({ getPaymentFailureMessage: function() { return 'failed'; } }, ckoHelperFake),
+            '*/cartridge/scripts/helpers/ckoHelper': Object.assign({ getPaymentFailureMessage: function() { return 'failed'; }, setContextReturnOrder: function() {} }, ckoHelperFake),
             '*/cartridge/scripts/helpers/tabbyHelper': { handleRequest: handleRequest },
             '*/cartridge/config/constants': constants,
         });

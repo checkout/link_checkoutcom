@@ -394,16 +394,17 @@ var orderGuard = {
     /**
      * Find the payments made for an order (GET /payments?reference=orderNo).
      * @param {string} orderNo The order number (the payments' reference)
+     * @param {string} [serviceId] The verification service (the return routes use one of their own)
      * @returns {{ok: boolean, payments: Array}} ok is false when Checkout.com could not be asked
      */
-    findPayments: function(orderNo) {
+    findPayments: function(orderNo, serviceId) {
         if (!orderNo) {
             return { ok: true, payments: [] };
         }
 
         try {
             var response = ckoHelper.gatewayClientRequest(
-                'cko.verify.charges.' + ckoHelper.getValue(constants.CKO_MODE) + '.service',
+                serviceId || ('cko.verify.charges.' + ckoHelper.getValue(constants.CKO_MODE) + '.service'),
                 { query: 'reference=' + encodeURIComponent(orderNo) + '&limit=10' },
                 'GET'
             );
