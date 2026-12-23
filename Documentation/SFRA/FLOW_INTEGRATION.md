@@ -181,6 +181,11 @@ an order can always still be paid for.
    the ABC/NAS keys, `ckoProcessingChannelId`, `ckoBusinessName`, the billing descriptor,
    `cko3ds` / `ckoN3ds`, `ckoEnableRiskFlag` and `ckoDebugEnabled`.
 
+   Flow does not use the settings of the individual methods: their *Enable* flags, the
+   Google Pay and Apple Pay environment, merchant ID, button style and Google Pay 3D Secure,
+   the Tabby and Sequra capture flags, MADA and Risk.js. Each one says so in its Business
+   Manager description.
+
 5. **Set the service credentials**. The imported services point at
    `https://api.sandbox.checkout.com/payment-sessions` and
    `https://api.checkout.com/payment-sessions`. The secret key is taken from the site

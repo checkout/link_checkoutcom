@@ -285,7 +285,7 @@
         <custom-attribute-definitions>
 			<attribute-definition attribute-id="riskJsEnabled">
                 <display-name xml:lang="x-default">Enable Risk.js</display-name>
-                <description xml:lang="x-default">Enables Checkout.com Risk.js SDK integration for device fingerprinting.</description>
+                <description xml:lang="x-default">Enables Checkout.com Risk.js SDK integration for device fingerprinting. Flow does not use this setting: the Flow component collects the device data itself.</description>
                 <type>boolean</type>
                 <mandatory-flag>false</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -293,7 +293,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoAlmaEnabled">
                 <display-name xml:lang="x-default">Enable Alma</display-name>
-                <description xml:lang="x-default">Enable payments with Alma. Alma is only available for France (FR).</description>
+                <description xml:lang="x-default">Enable payments with Alma. Alma is only available for France (FR). Flow does not use this setting: the payment methods Flow offers come from the Checkout.com account and the Flow Payment Methods preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>true</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -324,6 +324,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoPayPalEnabled">
                 <display-name xml:lang="x-default">Enable PayPal on Checkout Page</display-name>
+                <description xml:lang="x-default">Flow does not use this setting: the payment methods Flow offers come from the Checkout.com account and the Flow Payment Methods preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>true</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -515,7 +516,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoMada">
                 <display-name xml:lang="x-default">Enable MADA Payment Cards</display-name>
-                <description xml:lang="x-default">Enable payments from customers in the Middle East.</description>
+                <description xml:lang="x-default">Enable payments from customers in the Middle East. Flow does not use this setting.</description>
                 <type>boolean</type>
                 <mandatory-flag>true</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -523,6 +524,7 @@
             </attribute-definition>
 			<attribute-definition attribute-id="ckoMbwayEnabled">
                 <display-name xml:lang="x-default">Enable MBWay</display-name>
+                <description xml:lang="x-default">Flow does not use this setting: the payment methods Flow offers come from the Checkout.com account and the Flow Payment Methods preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>false</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -530,7 +532,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoSequraEnabled">
                 <display-name xml:lang="x-default">Enable Sequra</display-name>
-                <description xml:lang="x-default">Enable payments with Sequra. Sequra is available for EUR currency.</description>
+                <description xml:lang="x-default">Enable payments with Sequra. Sequra is available for EUR currency. Flow does not use this setting: the payment methods Flow offers come from the Checkout.com account and the Flow Payment Methods preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>true</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -538,7 +540,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoSequraCapture">
                 <display-name xml:lang="x-default">Enable Capture</display-name>
-                <description xml:lang="x-default">Enable automatic capture for Sequra payments.</description>
+                <description xml:lang="x-default">Enable automatic capture for Sequra payments. Flow does not use this setting: Sequra payments made through Flow follow the Auto capture preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>false</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -546,7 +548,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoSequraPayLaterInvoice">
                 <display-name xml:lang="x-default">Enable Pay Later Invoice (Paga después: Recíbelo primero)</display-name>
-                <description xml:lang="x-default">Enable Sequra Pay Later Invoice payment method.</description>
+                <description xml:lang="x-default">Enable Sequra Pay Later Invoice payment method. Flow does not use this setting: the payment methods Flow offers come from the Checkout.com account and the Flow Payment Methods preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>false</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -554,7 +556,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoSequraPayLaterPP5">
                 <display-name xml:lang="x-default">Enable Pay Later PP5 (Paga después)</display-name>
-                <description xml:lang="x-default">Enable Sequra Pay Later PP5 payment method.</description>
+                <description xml:lang="x-default">Enable Sequra Pay Later PP5 payment method. Flow does not use this setting: the payment methods Flow offers come from the Checkout.com account and the Flow Payment Methods preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>false</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -562,7 +564,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoSequraPayIn3SP1">
                 <display-name xml:lang="x-default">Enable Pay in 3 SP1 (Divide en 3)</display-name>
-                <description xml:lang="x-default">Enable Sequra Pay in 3 SP1 payment method.</description>
+                <description xml:lang="x-default">Enable Sequra Pay in 3 SP1 payment method. Flow does not use this setting: the payment methods Flow offers come from the Checkout.com account and the Flow Payment Methods preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>false</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -570,7 +572,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoSequraPayInInstallmentsPP3">
                 <display-name xml:lang="x-default">Enable Pay in Installments PP3 (Fracciona tu pago)</display-name>
-                <description xml:lang="x-default">Enable Sequra Pay in Installments PP3 payment method.</description>
+                <description xml:lang="x-default">Enable Sequra Pay in Installments PP3 payment method. Flow does not use this setting: the payment methods Flow offers come from the Checkout.com account and the Flow Payment Methods preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>false</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -578,7 +580,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoSequraFlexi">
                 <display-name xml:lang="x-default">Enable Flexi (Flexi)</display-name>
-                <description xml:lang="x-default">Enable Sequra Flexi payment method.</description>
+                <description xml:lang="x-default">Enable Sequra Flexi payment method. Flow does not use this setting: the payment methods Flow offers come from the Checkout.com account and the Flow Payment Methods preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>false</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -586,6 +588,7 @@
             </attribute-definition>
 			<attribute-definition attribute-id="ckoBizumEnabled">
                 <display-name xml:lang="x-default">Enable Bizum</display-name>
+                <description xml:lang="x-default">Flow does not use this setting: the payment methods Flow offers come from the Checkout.com account and the Flow Payment Methods preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>false</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -593,7 +596,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoAchEnabled">
                 <display-name xml:lang="x-default">Enable ACH Direct Debit</display-name>
-                <description xml:lang="x-default">Enable ACH Direct Debit payments via Plaid. Only available for USD / US billing addresses.</description>
+                <description xml:lang="x-default">Enable ACH Direct Debit payments via Plaid. Only available for USD / US billing addresses. Flow does not use this setting: the payment methods Flow offers come from the Checkout.com account and the Flow Payment Methods preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>false</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -628,7 +631,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoIdealEnabled">
                 <display-name xml:lang="x-default">Enable iDEAL</display-name>
-                <description xml:lang="x-default">Enable Ideal payments.</description>
+                <description xml:lang="x-default">Enable Ideal payments. Flow does not use this setting: the payment methods Flow offers come from the Checkout.com account and the Flow Payment Methods preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>true</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -636,7 +639,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoBancontactEnabled">
                 <display-name xml:lang="x-default">Enable Bancontact</display-name>
-                <description xml:lang="x-default">Enable Bancontact Payments.</description>
+                <description xml:lang="x-default">Enable Bancontact Payments. Flow does not use this setting: the payment methods Flow offers come from the Checkout.com account and the Flow Payment Methods preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>true</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -644,7 +647,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoEpsEnabled">
                 <display-name xml:lang="x-default">Enable EPS</display-name>
-                <description xml:lang="x-default">Enable EPS payments.</description>
+                <description xml:lang="x-default">Enable EPS payments. Flow does not use this setting: the payment methods Flow offers come from the Checkout.com account and the Flow Payment Methods preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>true</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -652,7 +655,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoKnetEnabled">
                 <display-name xml:lang="x-default">Enable KNET</display-name>
-                <description xml:lang="x-default">Enable KNET payments.</description>
+                <description xml:lang="x-default">Enable KNET payments. Flow does not use this setting: the payment methods Flow offers come from the Checkout.com account and the Flow Payment Methods preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>true</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -660,7 +663,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoQpayEnabled">
                 <display-name xml:lang="x-default">Enable QPAY</display-name>
-                <description xml:lang="x-default">Enable QPAY payments.</description>
+                <description xml:lang="x-default">Enable QPAY payments. Flow does not use this setting: the payment methods Flow offers come from the Checkout.com account and the Flow Payment Methods preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>true</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -668,7 +671,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoFawryEnabled">
                 <display-name xml:lang="x-default">Enable Fawry</display-name>
-                <description xml:lang="x-default">Enable Fawry payments.</description>
+                <description xml:lang="x-default">Enable Fawry payments. Flow does not use this setting: the payment methods Flow offers come from the Checkout.com account and the Flow Payment Methods preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>true</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -676,7 +679,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoMultibancoEnabled">
                 <display-name xml:lang="x-default">Enable Multibanco</display-name>
-                <description xml:lang="x-default">Enable Multibanco payments.</description>
+                <description xml:lang="x-default">Enable Multibanco payments. Flow does not use this setting: the payment methods Flow offers come from the Checkout.com account and the Flow Payment Methods preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>true</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -684,7 +687,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoP24Enabled">
                 <display-name xml:lang="x-default">Enable P24</display-name>
-                <description xml:lang="x-default">Enable Przelewy24 payments.</description>
+                <description xml:lang="x-default">Enable Przelewy24 payments. Flow does not use this setting: the payment methods Flow offers come from the Checkout.com account and the Flow Payment Methods preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>true</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -837,7 +840,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoGooglePayEnabled">
                 <display-name xml:lang="x-default">Enable Google Pay</display-name>
-                <description xml:lang="x-default">Enable payments with Google Pay.</description>
+                <description xml:lang="x-default">Enable payments with Google Pay. Flow does not use this setting: the payment methods Flow offers come from the Checkout.com account and the Flow Payment Methods preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>true</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -845,7 +848,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoKlarnaEnabled">
                 <display-name xml:lang="x-default">Enable Klarna Pay</display-name>
-                <description xml:lang="x-default">Enable payments with Klarna.</description>
+                <description xml:lang="x-default">Enable payments with Klarna. Flow does not use this setting: the payment methods Flow offers come from the Checkout.com account and the Flow Payment Methods preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>true</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -853,7 +856,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoGooglePayEnvironment">
                 <display-name xml:lang="x-default">Environment</display-name>
-                <description xml:lang="x-default">Should the Google Pay option run in test or production mode.</description>
+                <description xml:lang="x-default">Should the Google Pay option run in test or production mode. Flow does not use this setting: wallets in Flow follow the Mode preference.</description>
                 <type>enum-of-string</type>
                 <mandatory-flag>true</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -870,7 +873,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoGooglePayMerchantId">
                 <display-name xml:lang="x-default">Google Pay merchant ID</display-name>
-                <description xml:lang="x-default">Enable payments with Google Pay.</description>
+                <description xml:lang="x-default">The Google Pay merchant ID. Flow does not use this setting.</description>
                 <type>string</type>
                 <mandatory-flag>false</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -878,7 +881,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoGooglePayButton">
                 <display-name xml:lang="x-default">Button Style</display-name>
-                <description xml:lang="x-default">Google Pay button style.</description>
+                <description xml:lang="x-default">Google Pay button style. Flow does not use this setting.</description>
                 <type>enum-of-string</type>
                 <mandatory-flag>true</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -895,7 +898,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="cko3dsGooglePay">
                 <display-name xml:lang="x-default">Enable 3D Secure For Google Pay</display-name>
-                <description xml:lang="x-default">Enable payments with Google Pay using 3D Secure authentication.</description>
+                <description xml:lang="x-default">Enable payments with Google Pay using 3D Secure authentication. Flow does not use this setting: Google Pay in Flow follows the 3D Secure preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>true</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -911,7 +914,7 @@
             </attribute-definition>
 			<attribute-definition attribute-id="ckoTabbyEnabled">
                 <display-name xml:lang="x-default">Enable Tabby</display-name>
-                <description xml:lang="x-default">Enable Tabby as a payment method on the checkout page.</description>
+                <description xml:lang="x-default">Enable Tabby as a payment method on the checkout page. Flow does not use this setting: the payment methods Flow offers come from the Checkout.com account and the Flow Payment Methods preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>false</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -919,7 +922,7 @@
             </attribute-definition>
 			<attribute-definition attribute-id="ckoTabbyEnableCapture">
                 <display-name xml:lang="x-default">Enable Capture</display-name>
-                <description xml:lang="x-default">When set to Yes, Tabby payments will be processed as Sale (auto-capture) transactions. When set to No (default), Tabby payments will be processed as Authorization transactions.</description>
+                <description xml:lang="x-default">When set to Yes, Tabby payments will be processed as Sale (auto-capture) transactions. When set to No (default), Tabby payments will be processed as Authorization transactions. Flow does not use this setting: Tabby payments made through Flow follow the Auto capture preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>false</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -927,7 +930,7 @@
             </attribute-definition>
 			<attribute-definition attribute-id="ckoTamaraEnabled">
                 <display-name xml:lang="x-default">Enable Tamara</display-name>
-                <description xml:lang="x-default">Enable Tamara as a payment method on the checkout page.</description>
+                <description xml:lang="x-default">Enable Tamara as a payment method on the checkout page. Flow does not use this setting: the payment methods Flow offers come from the Checkout.com account and the Flow Payment Methods preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>false</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -935,7 +938,7 @@
             </attribute-definition>
 			<attribute-definition attribute-id="ckoAlipayHKEnabled">
                 <display-name xml:lang="x-default">Enable AlipayHK</display-name>
-                <description xml:lang="x-default">Enable AlipayHK as a payment method on the checkout page.</description>
+                <description xml:lang="x-default">Enable AlipayHK as a payment method on the checkout page. Flow does not use this setting: the payment methods Flow offers come from the Checkout.com account and the Flow Payment Methods preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>false</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -943,7 +946,7 @@
             </attribute-definition>
 			<attribute-definition attribute-id="ckoAlipayCNEnabled">
                 <display-name xml:lang="x-default">Enable AlipayCN</display-name>
-                <description xml:lang="x-default">Enable AlipayCN as a payment method on the checkout page.</description>
+                <description xml:lang="x-default">Enable AlipayCN as a payment method on the checkout page. Flow does not use this setting: the payment methods Flow offers come from the Checkout.com account and the Flow Payment Methods preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>false</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -951,7 +954,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoApplePayEnabled">
                 <display-name xml:lang="x-default">Enable Apple Pay</display-name>
-                <description xml:lang="x-default">Enable payments with Apple Pay.</description>
+                <description xml:lang="x-default">Enable payments with Apple Pay. Flow does not use this setting: the payment methods Flow offers come from the Checkout.com account and the Flow Payment Methods preference.</description>
                 <type>boolean</type>
                 <mandatory-flag>true</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -959,7 +962,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoApplePayEnvironment">
                 <display-name xml:lang="x-default">Environment</display-name>
-                <description xml:lang="x-default">Should the Apple Pay option run in test or production mode.</description>
+                <description xml:lang="x-default">Should the Apple Pay option run in test or production mode. Flow does not use this setting: wallets in Flow follow the Mode preference.</description>
                 <type>enum-of-string</type>
                 <mandatory-flag>true</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -976,7 +979,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoApplePayMerchantId">
                 <display-name xml:lang="x-default">Apple Pay merchant ID</display-name>
-                <description xml:lang="x-default">Enable payments with Apple Pay</description>
+                <description xml:lang="x-default">The Apple Pay merchant ID. Flow does not use this setting.</description>
                 <type>string</type>
                 <mandatory-flag>false</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -984,7 +987,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoApplePayButton">
                 <display-name xml:lang="x-default">Button Style</display-name>
-                <description xml:lang="x-default">Apple Pay button style.</description>
+                <description xml:lang="x-default">Apple Pay button style. Flow does not use this setting.</description>
                 <type>enum-of-string</type>
                 <mandatory-flag>true</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -1001,7 +1004,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoMADABins">
                 <display-name xml:lang="x-default">Checkout MADA Bins</display-name>
-                <description xml:lang="x-default">To store MADA Cards JSON Bin Config</description>
+                <description xml:lang="x-default">To store MADA Cards JSON Bin Config. Flow does not use this setting.</description>
                 <type>text</type>
                 <mandatory-flag>false</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
