@@ -272,7 +272,7 @@ function Authorize(orderNumber, paymentInstrument, paymentProcessor) {
 
     // On error the caller fails the order, after releasing any payment Checkout.com took for it
     // eslint-disable-next-line
-    return { fieldErrors: fieldErrors, serverErrors: serverErrors, error: error, redirectUrl: ckoPaymentRequest ? ckoPaymentRequest.redirectUrl : null };
+    return { fieldErrors: fieldErrors, serverErrors: serverErrors, error: error, redirectUrl: ckoPaymentRequest ? ckoPaymentRequest.redirectUrl : null, riskFlagged: !!ckoPaymentRequest && !!ckoPaymentRequest.riskFlagged };
 }
 
 exports.Handle = Handle;

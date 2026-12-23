@@ -23,7 +23,7 @@ var wrapper = {
                 // payments of an order (used when a response was lost)
                 var serviceUrl = args.query
                     ? svc.configuration.credential.URL + '?' + args.query
-                    : svc.configuration.credential.URL + '/' + args.paymentToken;
+                    : svc.configuration.credential.URL + '/' + encodeURIComponent(args.paymentToken);
 
                 // Route to the configured Service Endpoint when present and valid;
                 // otherwise leave the default service credentials URL in place.
@@ -68,7 +68,7 @@ var wrapper = {
                 // payments of an order (used when a response was lost)
                 var serviceUrl = args.query
                     ? svc.configuration.credential.URL + '?' + args.query
-                    : svc.configuration.credential.URL + '/' + args.paymentToken;
+                    : svc.configuration.credential.URL + '/' + encodeURIComponent(args.paymentToken);
 
                 // Route to the configured Service Endpoint when present and valid;
                 // otherwise leave the default service credentials URL in place.

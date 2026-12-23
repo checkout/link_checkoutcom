@@ -8,6 +8,7 @@
 var assert = require('chai').assert;
 var sinon = require('sinon');
 var proxyquire = require('proxyquire').noCallThru().noPreserveCache();
+var withSiteMarker = require('../support/siteMarker').withSiteMarker;
 
 var CARTRIDGE = '../../Cartridges/int_checkoutcom_sfra/cartridge';
 var constants = require(CARTRIDGE + '/config/constants');
@@ -44,7 +45,7 @@ describe('payPalHelper', function() {
     beforeEach(function() {
         requests = [];
         readBack = { id: 'pay_1', reference: 'ORDER-1', approved: true, amount: 4500, currency: 'EUR', status: 'Captured' };
-        var ckoHelper = {
+        var ckoHelper = withSiteMarker({
             getHost: function() { return ''; },
             formatCustomerIP: function() { return ''; },
             getCustomer: function() { return {}; },
@@ -60,9 +61,9 @@ describe('payPalHelper', function() {
                 return service.indexOf('verify') !== -1 ? readBack : { id: 'pay_1', reference: 'ORDER-1' };
             },
             getFormattedPrice: function(value) { return String(Math.round(Number(value) * 100)); },
-        };
+        });
         var real = realOrderGuard(ckoHelper);
-        orderGuard = { reversePayment: sinon.spy(), reverseStrayPayments: sinon.spy(), isPaymentFor: real.isPaymentFor, isPaidAmount: real.isPaidAmount, isLive: real.isLive };
+        orderGuard = { reversePayment: sinon.spy(), reverseStrayPayments: sinon.spy(), isPaymentFor: real.isPaymentFor, isPaidAmount: real.isPaidAmount, isLive: real.isLive, isRiskFlagged: real.isRiskFlagged };
         helper = proxyquire(CARTRIDGE + '/scripts/helpers/payPalHelper', {
             'dw/system/Transaction': {},
             'dw/order/BasketMgr': {},

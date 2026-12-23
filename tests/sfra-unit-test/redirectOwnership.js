@@ -9,9 +9,13 @@
 var assert = require('chai').assert;
 var sinon = require('sinon');
 var proxyquire = require('proxyquire').noCallThru().noPreserveCache();
+var withSiteMarker = require('../support/siteMarker').withSiteMarker;
 
 var CARTRIDGE = '../../Cartridges/int_checkoutcom_sfra/cartridge';
 var constants = require(CARTRIDGE + '/config/constants');
+
+// A well-formed 3DS session id, as Checkout.com appends it
+var SESSION_ID = 'sid_y3oqhf46pyzuxjbcn2giaqnb44';
 
 /**
  * The real orderGuard payment checks (isPaidAmount, isPaymentFor, isLive), over the given ckoHelper.
@@ -83,7 +87,7 @@ describe('CKOMain redirect ownership', function() {
      * @returns {Object} A request for the order's redirect
      */
     function request(customerId) {
-        return { querystring: { reference: 'ORDER-1' }, currentCustomer: { raw: { ID: customerId } } };
+        return { querystring: { ref: 'ORDER-1', rt: 'rt-ORDER-1' }, currentCustomer: { raw: { ID: customerId } } };
     }
 
     beforeEach(function() {
@@ -110,20 +114,23 @@ describe('CKOMain redirect ownership', function() {
             reversePayment: sinon.spy(),
             confirmationStatusFor: function() { return 2; },
             recordedPaymentIds: function() { return []; },
+            reload: function(o) { return o; },
+            isFailed: sinon.stub().returns(false),
+            failAndRelease: sinon.stub().returns(true),
         };
         paymentHelper = {
             getConfirmationPageRedirect: sinon.spy(),
             getFailurePageRedirect: sinon.spy(),
             getUnverifiedPageRedirect: sinon.spy(),
         };
-        ckoHelper = {
+        ckoHelper = withSiteMarker({
             getValue: function() { return 'sandbox'; },
             gatewayClientRequest: function() { return payment; },
             redirectPaymentSuccess: function(p) { return p.status === 'Authorized' || p.status === 'Captured'; },
             getAmount: function() { return '4500'; },
             getFormattedPrice: function(value) { return String(Math.round(Number(value) * 100)); },
             checkAndRestoreBasket: sinon.spy(),
-        };
+        });
         orderGuard.isPaidAmount = realOrderGuard(ckoHelper).isPaidAmount;
         load();
     });
@@ -148,7 +155,7 @@ describe('CKOMain redirect ownership', function() {
     });
 
     it('fails the shopper\'s own declined order and restores the basket, on the gateway\'s redirect', function() {
-        routes.HandleFail({ querystring: { 'cko-session-id': 'sid_1' }, currentCustomer: { raw: { ID: 'victim' } } }, {}, function() {});
+        routes.HandleFail({ querystring: { 'cko-session-id': SESSION_ID, ref: 'ORDER-1', rt: 'rt-ORDER-1' }, currentCustomer: { raw: { ID: 'victim' } } }, {}, function() {});
 
         assert.isTrue(orderGuard.failOrder.calledOnce);
         assert.isTrue(ckoHelper.checkAndRestoreBasket.calledOnce);
@@ -212,6 +219,93 @@ describe('CKOMain redirect ownership', function() {
         routes.HandleReturn(request('victim'), {}, function() {});
 
         assert.isTrue(orderGuard.placeOrder.calledOnce);
+    });
+});
+
+describe('CKOMain redirect: a placement failure never reverses a payment a concurrent request may place with', function() {
+    var routes;
+    var orderGuard;
+    var paymentHelper;
+    var ckoHelper;
+    var order;
+
+    beforeEach(function() {
+        routes = {};
+        order = {
+            getOrderNo: function() { return 'ORDER-1'; },
+            getCurrencyCode: function() { return 'EUR'; },
+            getCustomer: function() { return { getID: function() { return 'shopper'; } }; },
+            getPaymentInstruments: function() { return []; },
+        };
+        orderGuard = {
+            findPayments: function() { return { ok: true, payments: [{ id: 'pay_1' }] }; },
+            isPlaced: function() { return false; },
+            isOpen: function() { return true; },
+            isFailed: function() { return false; },
+            isLive: function() { return true; },
+            isPaidAmount: function() { return true; },
+            reload: function(o) { return o; },
+            // Still open after the failed placement: a write conflict, not a real failure
+            placeOrder: function() { return { error: true, closed: false, order: order }; },
+            failOrder: sinon.stub().returns(false),
+            failAndRelease: sinon.stub().returns(false),
+            reversePayment: sinon.spy(),
+            recordedPaymentIds: function() { return []; },
+        };
+        paymentHelper = {
+            getConfirmationPageRedirect: sinon.spy(),
+            getFailurePageRedirect: sinon.spy(),
+            getUnverifiedPageRedirect: sinon.spy(),
+        };
+        ckoHelper = withSiteMarker({
+            getValue: function() { return 'sandbox'; },
+            gatewayClientRequest: function() { return { id: 'pay_1', reference: 'ORDER-1', status: 'Authorized', amount: 4500, currency: 'EUR' }; },
+            redirectPaymentSuccess: function() { return true; },
+            checkAndRestoreBasket: sinon.spy(),
+        });
+
+        var route = function(name) {
+            routes[name] = arguments[arguments.length - 1];
+        };
+
+        proxyquire(CARTRIDGE + '/controllers/CKOMain', {
+            server: { get: route, post: route, use: route, middleware: { https: function() {} }, exports: function() { return {}; } },
+            'dw/order/OrderMgr': { getOrder: function() { return order; } },
+            'dw/order/BasketMgr': {},
+            'dw/web/Resource': { msg: function(key) { return key; } },
+            'dw/system/Transaction': { wrap: function(fn) { return fn(); } },
+            'dw/system/Logger': { getLogger: function() { return { warn: function() {}, error: function() {}, info: function() {} }; } },
+            'dw/util/Locale': {},
+            'dw/web/URLUtils': { url: function() { return ''; } },
+            '*/cartridge/scripts/cart/cartHelpers': {},
+            '*/cartridge/scripts/helpers/basketCalculationHelpers': {},
+            '*/cartridge/models/cart': function() {},
+            '*/cartridge/scripts/helpers/eventsHelper': {},
+            '*/cartridge/scripts/middleware/csrf': {},
+            '*/cartridge/scripts/helpers/ckoHelper': ckoHelper,
+            '*/cartridge/scripts/helpers/paymentHelper': paymentHelper,
+            '*/cartridge/scripts/helpers/orderGuard': orderGuard,
+            '*/cartridge/config/ckoApmFilterConfig': {},
+            '*/cartridge/config/ckoMadaConfig': {},
+            '*/cartridge/config/constants': constants,
+        });
+    });
+
+    it('the shopper\'s own order: failed first, and nothing reversed when a concurrent request placed it', function() {
+        routes.HandleReturn({ querystring: { 'cko-session-id': SESSION_ID, ref: 'ORDER-1', rt: 'rt-ORDER-1' }, currentCustomer: { raw: { ID: 'shopper' } } }, {}, function() {});
+
+        assert.isTrue(orderGuard.failAndRelease.calledOnce);
+        assert.isFalse(orderGuard.reversePayment.called);
+        assert.isFalse(ckoHelper.checkAndRestoreBasket.called);
+        assert.isTrue(paymentHelper.getFailurePageRedirect.calledOnce);
+    });
+
+    it('another shopper\'s request (no session cookie) neither fails the order nor reverses its payment', function() {
+        routes.HandleReturn({ querystring: { 'cko-session-id': SESSION_ID, ref: 'ORDER-1', rt: 'rt-ORDER-1' }, currentCustomer: { raw: { ID: 'someone-else' } } }, {}, function() {});
+
+        assert.isFalse(orderGuard.failAndRelease.called);
+        assert.isFalse(orderGuard.failOrder.called);
+        assert.isFalse(orderGuard.reversePayment.called);
     });
 });
 

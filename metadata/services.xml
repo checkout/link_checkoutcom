@@ -106,6 +106,37 @@
         <cb-millis>60000</cb-millis>
     </service-profile>
 
+    <!-- The lookups of the shopper's return URLs (CKOMain and CKOFlow HandleReturn /
+         HandleFail) have a profile of their own: failed lookups there never open the
+         circuit breaker of cko.verify.charges, which settles orders, webhooks and polling -->
+    <service-profile service-profile-id="CheckoutComReturns">
+        <timeout-millis>10000</timeout-millis>
+        <rate-limit-enabled>true</rate-limit-enabled>
+        <rate-limit-calls>50</rate-limit-calls>
+        <rate-limit-millis>1000</rate-limit-millis>
+        <cb-enabled>true</cb-enabled>
+        <cb-calls>10</cb-calls>
+        <cb-millis>60000</cb-millis>
+    </service-profile>
+
+    <service service-id="cko.verify.returns.sandbox.service">
+        <service-type>HTTP</service-type>
+        <enabled>true</enabled>
+        <log-prefix/>
+        <comm-log-enabled>false</comm-log-enabled>
+        <profile-id>CheckoutComReturns</profile-id>
+        <credential-id>cko.verify.charges.sandbox.credential</credential-id>
+    </service>
+
+    <service service-id="cko.verify.returns.live.service">
+        <service-type>HTTP</service-type>
+        <enabled>true</enabled>
+        <log-prefix/>
+        <comm-log-enabled>false</comm-log-enabled>
+        <profile-id>CheckoutComReturns</profile-id>
+        <credential-id>cko.verify.charges.live.credential</credential-id>
+    </service>
+
     <service service-id="cko.card.charge.sandbox.service">
         <service-type>HTTP</service-type>
         <enabled>true</enabled>

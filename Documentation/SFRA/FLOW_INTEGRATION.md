@@ -172,14 +172,19 @@ an order can always still be paid for.
    | Preference | Type | Default | Notes |
    | --- | --- | --- | --- |
    | `ckoFlowEnabled` | boolean | `false` | Master switch. The billing tab is hidden while this is off. |
-   | `ckoFlowCapture` | boolean | `true` | Auto capture. The cartridge-wide `ckoAutoCaptureTime` also applies. |
    | `ckoFlowPaymentMethods` | string | empty | Optional comma separated allow-list, e.g. `card,googlepay,klarna`. Empty means "everything enabled on the account". |
    | `ckoFlowAppearance` | text | empty | Optional JSON for the Flow `appearance` option, e.g. `{"colorAction":"#000000"}`. Invalid JSON is logged and ignored. |
    | `ckoFlowDisplayMode` | enum | `inline` | `inline` shows Flow in the checkout place order step, below the payment summary; `page` redirects to the separate Flow page. |
 
    Flow reuses the existing cartridge configuration for everything else: `ckoMode`,
+   `ckoAutoCapture` and `ckoAutoCaptureTime` (_Checkout.com Payment Settings_),
    the ABC/NAS keys, `ckoProcessingChannelId`, `ckoBusinessName`, the billing descriptor,
    `cko3ds` / `ckoN3ds`, `ckoEnableRiskFlag` and `ckoDebugEnabled`.
+
+   Flow does not use the settings of the individual methods: their *Enable* flags, the
+   Google Pay and Apple Pay environment, merchant ID, button style and Google Pay 3D Secure,
+   the Tabby and Sequra capture flags, MADA and Risk.js. Each one says so in its Business
+   Manager description.
 
 5. **Set the service credentials**. The imported services point at
    `https://api.sandbox.checkout.com/payment-sessions` and
@@ -253,7 +258,7 @@ an order can always still be paid for.
   | `items[].tax_amount` | Net taxation only (item prices exclude tax) | Each product line's tax |
   | `items[].unit_of_measure` | When the product has one | The product's **Unit** in the catalog, as a measure code such as `EACH`, `KILO` or `LITR`; other values are left out |
 
-  The data is on the session, so payments captured at once (*Flow Auto Capture*) carry it.
+  The data is on the session, so payments captured at once (*Auto capture*, with no *Auto capture time*) carry it.
   A partial capture sends the order number only, because the order's tax and shipping
   wouldn't be true for part of it. Captures of other methods (Klarna, PayPal, APMs) send no
   Level 2 data. `commodity_code` and `duty_amount` aren't sent: B2C Commerce has no

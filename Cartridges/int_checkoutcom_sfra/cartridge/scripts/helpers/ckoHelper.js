@@ -184,6 +184,110 @@ var ckoHelper = {
     },
 
     /**
+     * Whether a value has the shape of a Checkout.com payment, 3DS session or
+     * Flow payment session id. Anything else (a made-up or malformed value from
+     * a query string) is answered without calling Checkout.com.
+     * @param {string} value The id
+     * @returns {boolean} True for a well-formed id
+     */
+    isGatewayId: function(value) {
+        return typeof value === 'string' && /^(pay|sid|ps)_[A-Za-z0-9]{20,40}$/.test(value);
+    },
+
+    /**
+     * The value a return URL (success_url, failure_url) carries for its order:
+     * only the storefront can compute it, so a request that does not come from
+     * a payment this site started is answered without calling Checkout.com.
+     * @param {string} orderNo The order number
+     * @returns {string} The return token, or an empty string without a secret key
+     */
+    getReturnToken: function(orderNo) {
+        var key = this.getAccountKeys().secretKey;
+
+        if (!orderNo || !key) {
+            return '';
+        }
+
+        var Mac = require('dw/crypto/Mac');
+        var Encoding = require('dw/crypto/Encoding');
+
+        return Encoding.toHex(new Mac(Mac.HMAC_SHA_256).digest('cko-return|' + this.getSiteId() + '|' + orderNo, String(key)));
+    },
+
+    /**
+     * @param {string} orderNo The ref parameter of a return request
+     * @param {string} token The rt parameter of a return request
+     * @returns {boolean} True when the token was issued by this site for the order
+     */
+    isReturnToken: function(orderNo, token) {
+        if (!orderNo || !token) {
+            return false;
+        }
+
+        var expected = this.getReturnToken(String(orderNo));
+
+        return !!expected && ckoHelper.safeEquals(String(token).toLowerCase(), expected.toLowerCase());
+    },
+
+    /**
+     * A return URL of a payment for an order, carrying its signed reference.
+     * Checkout.com appends its own parameters (cko-session-id, cko-payment-id).
+     * @param {string} routeName The controller route, such as CKOMain-HandleReturn
+     * @param {string} orderNo The order number
+     * @returns {string} The absolute https URL
+     */
+    getReturnUrl: function(routeName, orderNo) {
+        var URLUtils = require('dw/web/URLUtils');
+
+        return URLUtils.https(routeName, 'ref', orderNo, 'rt', this.getReturnToken(orderNo)).toString();
+    },
+
+    /**
+     * A return URL for a payment context created before its order exists
+     * (Tabby): it carries a random value kept in the shopper's session, which
+     * setContextReturnOrder later ties to the order.
+     * @param {string} routeName The controller route, such as CKOMain-HandleReturn
+     * @returns {string} The absolute https URL
+     */
+    getContextReturnUrl: function(routeName) {
+        var URLUtils = require('dw/web/URLUtils');
+        /* eslint-disable no-undef */
+        var token = session.privacy.ckoReturnContext;
+
+        if (!token) {
+            var Encoding = require('dw/crypto/Encoding');
+            var SecureRandom = require('dw/crypto/SecureRandom');
+
+            token = Encoding.toHex(new SecureRandom().nextBytes(16));
+            session.privacy.ckoReturnContext = token;
+        }
+        /* eslint-enable no-undef */
+
+        return URLUtils.https(routeName, 'ctx', token).toString();
+    },
+
+    /**
+     * Tie the session's context return URL to the order its payment is for.
+     * @param {string} orderNo The order number
+     */
+    setContextReturnOrder: function(orderNo) {
+        session.privacy.ckoReturnContextOrderNo = orderNo; // eslint-disable-line no-undef
+    },
+
+    /**
+     * @param {string} token The ctx parameter of a return request
+     * @returns {string|null} The order the session's context return URL is for, or null
+     */
+    getContextReturnOrder: function(token) {
+        /* eslint-disable no-undef */
+        var expected = session.privacy.ckoReturnContext;
+        var orderNo = session.privacy.ckoReturnContextOrderNo;
+        /* eslint-enable no-undef */
+
+        return token && expected && orderNo && ckoHelper.safeEquals(String(token), String(expected)) ? String(orderNo) : null;
+    },
+
+    /**
      * Check the cko-signature header: the HMAC-SHA256 of the raw body, in hex.
      * @param {string} body The raw request body
      * @param {string} signature The cko-signature header
@@ -509,6 +613,13 @@ var ckoHelper = {
         var mode = parts[3];
         var svcFile = entity + action.charAt(0).toUpperCase() + action.slice(1);
         var svcClass;
+        if (svcFile === 'verifyReturns') {
+            // The same lookup as verifyCharges, on a service of its own (and its
+            // own circuit breaker): lookups the shopper's return URLs make never
+            // suspend the ones that settle orders, webhooks and polling
+            svcFile = 'verifyCharges';
+        }
+
         if (svcFile === 'verifyCharges' || svcFile === 'networkToken' || svcFile === 'cartesBancaires' || svcFile === 'paymentContexts') {
             svcClass = require('*/cartridge/scripts/services/' + svcFile);
         } else {
@@ -524,9 +635,12 @@ var ckoHelper = {
      * @returns {number} The conversion factor
      */
     getCkoFormatedValue: function(currency) {
-        if (ckoCurrencyConfig.x1.currencies.match(currency)) {
+        // Whole codes only: a substring match would accept partial codes
+        var code = String(currency || '').toUpperCase();
+
+        if (ckoCurrencyConfig.x1.currencies.split(' ').indexOf(code) !== -1) {
             return ckoCurrencyConfig.x1.multiple;
-        } else if (ckoCurrencyConfig.x1000.currencies.match(currency)) {
+        } else if (ckoCurrencyConfig.x1000.currencies.split(' ').indexOf(code) !== -1) {
             return ckoCurrencyConfig.x1000.multiple;
         }
         return 100;
@@ -1069,7 +1183,46 @@ var ckoHelper = {
         }
         meta.payment_processor = processorId;
 
+        // The storefront that created the payment: order numbers are only
+        // unique per site, and several sites can share a Checkout.com account
+        meta.site_id = this.getSiteId();
+
         return meta;
+    },
+
+    /**
+     * @returns {string} The ID of the current site
+     */
+    getSiteId: function() {
+        return Site.getCurrent().getID();
+    },
+
+    /**
+     * Whether a payment (or a webhook's data) may be applied on this site. A
+     * payment created by another site of the same Checkout.com account, with
+     * an order number that also exists here, never is. A payment without the
+     * marker (created before it was added, or elsewhere) is applied as before.
+     * @param {Object} payment The payment read back from Checkout.com, or a webhook's data
+     * @returns {boolean} False only for a payment marked with another site
+     */
+    isOwnSitePayment: function(payment) {
+        var metadata = payment && typeof payment === 'object' ? payment.metadata : null;
+
+        if (!metadata || !metadata.site_id) {
+            return true;
+        }
+
+        return String(metadata.site_id) === String(this.getSiteId());
+    },
+
+    /**
+     * @param {Object} payment The payment read back from Checkout.com
+     * @returns {boolean} True when the payment carries this site's marker
+     */
+    isMarkedForSite: function(payment) {
+        var metadata = payment && typeof payment === 'object' ? payment.metadata : null;
+
+        return !!metadata && !!metadata.site_id && String(metadata.site_id) === String(this.getSiteId());
     },
 
     getMetadataString: function(data, processorId) {
@@ -1365,7 +1518,7 @@ var ckoHelper = {
 
             gcit = order.giftCertificateLineItems.iterator();
             while (gcit.hasNext()) {
-                gcli = it.next();
+                gcli = gcit.next();
                 newGCLI = basket.createGiftCertificateLineItem(gcli.priceValue, gcli.recipientEmail);
 
                 newGCLI.setMessage(gcli.message);

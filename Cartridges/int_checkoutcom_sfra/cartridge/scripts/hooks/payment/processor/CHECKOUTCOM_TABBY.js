@@ -69,6 +69,9 @@ function Authorize(orderNumber, paymentInstrument, paymentProcessor) {
         };
     }
 
+    // The context's return URLs (created before the order) now stand for this order
+    ckoHelper.setContextReturnOrder(order.orderNo);
+
     var result = tabbyHelper.handleRequest(paymentProcessor.ID, order, paymentContextId, paymentType);
 
     if (result.error) {

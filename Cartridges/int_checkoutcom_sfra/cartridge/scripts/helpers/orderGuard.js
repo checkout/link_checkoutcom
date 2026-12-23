@@ -69,6 +69,14 @@ var orderGuard = {
     },
 
     /**
+     * @param {dw.order.Order} order The order
+     * @returns {boolean} True when the order was given up before it was placed
+     */
+    isFailed: function(order) {
+        return !!order && order.getStatus().getValue() === Order.ORDER_STATUS_FAILED;
+    },
+
+    /**
      * Whether the order was flagged for fraud review: by the fraud detection
      * hook when it was placed, or by a Checkout.com risk rule.
      * @param {dw.order.Order} order The order
@@ -101,14 +109,25 @@ var orderGuard = {
     },
 
     /**
+     * Whether Checkout.com's risk rules flagged a payment (its response, or the
+     * payment read back): the order it pays waits for a review.
+     * @param {Object} payment The payment
+     * @returns {boolean} True when the payment is flagged
+     */
+    isRiskFlagged: function(payment) {
+        return !!payment && typeof payment === 'object' && !!payment.risk && payment.risk.flagged === true;
+    },
+
+    /**
      * The confirmation status an order may be given automatically: a flagged
      * order stays not confirmed until the merchant confirms it.
      * @param {dw.order.Order} order The order
      * @param {Object} [fraudDetectionStatus] The fraud hook result of this request
+     * @param {Object} [payment] The payment the order is placed with
      * @returns {number} The confirmation status
      */
-    confirmationStatusFor: function(order, fraudDetectionStatus) {
-        var flagged = (fraudDetectionStatus && fraudDetectionStatus.status === 'flag') || this.isFraudFlagged(order);
+    confirmationStatusFor: function(order, fraudDetectionStatus, payment) {
+        var flagged = (fraudDetectionStatus && fraudDetectionStatus.status === 'flag') || this.isFraudFlagged(order) || this.isRiskFlagged(payment);
 
         return flagged ? Order.CONFIRMATION_STATUS_NOTCONFIRMED : Order.CONFIRMATION_STATUS_CONFIRMED;
     },
@@ -145,54 +164,77 @@ var orderGuard = {
      * failure means (it usually releases the payment and fails the order).
      * @param {dw.order.Order} order The order
      * @param {Object} [fraudDetectionStatus] The fraud hook result: 'flag' leaves the order not confirmed
-     * @param {Object} [options] awaitingPayment: the payment is pending, so the order is not exported until it is paid
+     * @param {Object} [options] awaitingPayment: the payment is pending, so the order is not exported until it is paid;
+     *     payment (or riskFlagged): the payment it is placed with, whose Checkout.com risk flag keeps it not confirmed
      * @returns {Object} error, alreadyPlaced (placed by another request), closed (failed or cancelled)
      */
     placeOrder: function(order, fraudDetectionStatus, options) {
         var current = this.reload(order);
+        var lastError = null;
+        // Flagged by a Checkout.com risk rule: recorded on the order as it is
+        // placed, not only when the payment_approved webhook arrives
+        var riskFlagged = !!options && (options.riskFlagged === true || this.isRiskFlagged(options.payment));
+
+        // Twice at most: a webhook writing a note or an instrument on the open
+        // order at the same moment (optimistic locking) is not a reason to give
+        // up the order, it is placed again on a fresh copy
+        for (var attempt = 1; attempt <= 2; attempt += 1) {
+            if (this.isPlaced(current)) {
+                if (attempt > 1) {
+                    log.info('Order {0} was placed by a concurrent request.', current.getOrderNo());
+                }
+
+                return { error: false, alreadyPlaced: true, order: current };
+            }
+
+            if (!this.isOpen(current)) {
+                if (lastError) {
+                    log.error('Order {0} could not be placed: {1}', current.getOrderNo(), lastError.message);
+                }
+
+                return { error: true, closed: true, order: current };
+            }
+
+            try {
+                Transaction.begin();
+
+                var status = OrderMgr.placeOrder(current);
+
+                if (status.isError()) {
+                    throw new Error(status.getMessage() || 'placeOrder failed');
+                }
+
+                // As the SFRA placeOrder: an order flagged by fraud detection (now,
+                // when it was created, or by a Checkout.com risk rule) is not confirmed
+                if (riskFlagged) {
+                    this.setFraudFlagged(current);
+                }
+
+                current.setConfirmationStatus(this.confirmationStatusFor(current, fraudDetectionStatus));
+                current.setExportStatus(options && options.awaitingPayment
+                    ? Order.EXPORT_STATUS_NOTEXPORTED
+                    : Order.EXPORT_STATUS_READY);
+                Transaction.commit();
+
+                return { error: false, alreadyPlaced: false, order: current };
+            } catch (e) {
+                Transaction.rollback();
+                lastError = e;
+
+                // A concurrent request (another return, a poll) may have placed it
+                current = this.reload(current);
+            }
+        }
 
         if (this.isPlaced(current)) {
+            log.info('Order {0} was placed by a concurrent request.', current.getOrderNo());
+
             return { error: false, alreadyPlaced: true, order: current };
         }
 
-        if (!this.isOpen(current)) {
-            return { error: true, closed: true, order: current };
-        }
+        log.error('Order {0} could not be placed: {1}', current.getOrderNo(), lastError ? lastError.message : 'unknown error');
 
-        try {
-            Transaction.begin();
-
-            var status = OrderMgr.placeOrder(current);
-
-            if (status.isError()) {
-                throw new Error(status.getMessage() || 'placeOrder failed');
-            }
-
-            // As the SFRA placeOrder: an order flagged by fraud detection (now,
-            // when it was created, or by a Checkout.com risk rule) is not confirmed
-            current.setConfirmationStatus(this.confirmationStatusFor(current, fraudDetectionStatus));
-            current.setExportStatus(options && options.awaitingPayment
-                ? Order.EXPORT_STATUS_NOTEXPORTED
-                : Order.EXPORT_STATUS_READY);
-            Transaction.commit();
-
-            return { error: false, alreadyPlaced: false, order: current };
-        } catch (e) {
-            Transaction.rollback();
-
-            // A concurrent request (another return, a poll) may have placed it
-            var after = this.reload(current);
-
-            if (this.isPlaced(after)) {
-                log.info('Order {0} was placed by a concurrent request.', after.getOrderNo());
-
-                return { error: false, alreadyPlaced: true, order: after };
-            }
-
-            log.error('Order {0} could not be placed: {1}', current.getOrderNo(), e.message);
-
-            return { error: true, closed: !this.isOpen(after), order: after };
-        }
+        return { error: true, closed: !this.isOpen(current), order: current };
     },
 
     /**
@@ -204,23 +246,65 @@ var orderGuard = {
     failOrder: function(order) {
         var current = this.reload(order);
 
-        if (!this.isOpen(current)) {
+        // Twice at most: a webhook note committed at the same moment leaves the
+        // order open, and it is failed on a fresh copy; one placed meanwhile is not
+        for (var attempt = 1; attempt <= 2; attempt += 1) {
+            if (!this.isOpen(current)) {
+                return false;
+            }
+
+            try {
+                var target = current;
+
+                Transaction.wrap(function() { // eslint-disable-line no-loop-func
+                    target.setPaymentStatus(Order.PAYMENT_STATUS_NOTPAID);
+                    target.setConfirmationStatus(Order.CONFIRMATION_STATUS_NOTCONFIRMED);
+                    OrderMgr.failOrder(target, true);
+                });
+
+                return true;
+            } catch (e) {
+                log.warn('Order {0} could not be failed (changed by a concurrent request): {1}', current.getOrderNo(), e.message);
+                current = this.reload(current);
+            }
+        }
+
+        return false;
+    },
+
+    /**
+     * Give up an order that cannot be placed, and only then release its money.
+     * The order is failed first, and its payment is voided or refunded only
+     * once the order is re-read as failed (by this call or another request): a
+     * failed order can never be placed again. An order placed, cancelled or
+     * still open after the attempt keeps its payment as it is, so no
+     * interleaving ends with a placed order whose payment was reversed here.
+     * @param {dw.order.Order} order The order
+     * @param {Object} [payment] The payment to release; else every live payment found by the order's reference
+     * @returns {boolean} True when this call failed the order (the caller may give the basket back)
+     */
+    failAndRelease: function(order, payment) {
+        if (!order) {
             return false;
         }
 
-        try {
-            Transaction.wrap(function() {
-                current.setPaymentStatus(Order.PAYMENT_STATUS_NOTPAID);
-                current.setConfirmationStatus(Order.CONFIRMATION_STATUS_NOTCONFIRMED);
-                OrderMgr.failOrder(current, true);
-            });
-        } catch (e) {
-            log.warn('Order {0} could not be failed (changed by a concurrent request): {1}', current.getOrderNo(), e.message);
+        var failedHere = this.failOrder(order);
+
+        if (!this.isFailed(this.reload(order))) {
+            log.warn('Order {0} was not failed (placed or changed by a concurrent request): its payments are left as they are.', order.getOrderNo());
 
             return false;
         }
 
-        return true;
+        if (payment && payment.id) {
+            if (this.isLive(payment)) {
+                this.reversePayment(payment, order.getOrderNo());
+            }
+        } else {
+            this.reverseStrayPayments(order.getOrderNo());
+        }
+
+        return failedHere;
     },
 
     /**
@@ -329,16 +413,17 @@ var orderGuard = {
     /**
      * Find the payments made for an order (GET /payments?reference=orderNo).
      * @param {string} orderNo The order number (the payments' reference)
+     * @param {string} [serviceId] The verification service (the return routes use one of their own)
      * @returns {{ok: boolean, payments: Array}} ok is false when Checkout.com could not be asked
      */
-    findPayments: function(orderNo) {
+    findPayments: function(orderNo, serviceId) {
         if (!orderNo) {
             return { ok: true, payments: [] };
         }
 
         try {
             var response = ckoHelper.gatewayClientRequest(
-                'cko.verify.charges.' + ckoHelper.getValue(constants.CKO_MODE) + '.service',
+                serviceId || ('cko.verify.charges.' + ckoHelper.getValue(constants.CKO_MODE) + '.service'),
                 { query: 'reference=' + encodeURIComponent(orderNo) + '&limit=10' },
                 'GET'
             );
@@ -349,8 +434,9 @@ var orderGuard = {
 
             return {
                 ok: true,
+                // Another site's payment for the same order number is not this order's
                 payments: (response.data || []).filter(function(payment) {
-                    return payment && payment.reference === orderNo;
+                    return payment && payment.reference === orderNo && ckoHelper.isOwnSitePayment(payment);
                 }),
             };
         } catch (e) {
@@ -394,7 +480,17 @@ var orderGuard = {
                 { paymentToken: paymentId }
             );
 
-            return payment && typeof payment === 'object' && payment.id ? payment : null;
+            if (!payment || typeof payment !== 'object' || !payment.id) {
+                return null;
+            }
+
+            if (!ckoHelper.isOwnSitePayment(payment)) {
+                log.warn('Payment {0} was created by another site ({1}): ignored.', payment.id, payment.metadata.site_id);
+
+                return null;
+            }
+
+            return payment;
         } catch (e) {
             log.error('Payment {0} could not be read back: {1}', paymentId, e.message);
 
@@ -404,8 +500,9 @@ var orderGuard = {
 
     /**
      * Whether the payment is for the order's currency and amount: the order total,
-     * or the Checkout.com payment instrument's amount (the rest paid by gift
-     * certificate). A payment for less never places the order.
+     * or the order total less its gift certificates (the rest paid by them). Only
+     * values fixed when the order was created count, never an instrument amount a
+     * gateway event may have written. A payment for less never places the order.
      * @param {dw.order.Order} order The order
      * @param {Object} payment The payment read back from Checkout.com
      * @returns {boolean} True when the amounts match
@@ -417,18 +514,24 @@ var orderGuard = {
             return false;
         }
 
-        var amounts = [Number(ckoHelper.getAmount(order))];
+        var total = Number(ckoHelper.getAmount(order));
+        var amounts = [total];
         var instruments = order.getPaymentInstruments();
         var list = instruments && typeof instruments.toArray === 'function' ? instruments.toArray() : (instruments || []);
+        var giftCertificates = 0;
 
         list.forEach(function(instrument) {
             var transaction = instrument.getPaymentTransaction ? instrument.getPaymentTransaction() : null;
             var amount = transaction ? transaction.getAmount() : null;
 
-            if (instrument.getPaymentMethod() !== 'GIFT_CERTIFICATE' && amount && amount.isAvailable()) {
-                amounts.push(Number(ckoHelper.getFormattedPrice(amount.getValue().toFixed(2), currency)));
+            if (instrument.getPaymentMethod() === 'GIFT_CERTIFICATE' && amount && amount.isAvailable()) {
+                giftCertificates += Number(ckoHelper.getFormattedPrice(amount.getValue().toFixed(2), currency));
             }
         });
+
+        if (giftCertificates > 0 && giftCertificates < total) {
+            amounts.push(total - giftCertificates);
+        }
 
         return amounts.indexOf(Number(payment.amount)) !== -1;
     },
@@ -447,7 +550,7 @@ var orderGuard = {
             return false;
         }
 
-        if (String(payment.reference || '') !== String(order.getOrderNo())) {
+        if (String(payment.reference || '') !== String(order.getOrderNo()) || !ckoHelper.isOwnSitePayment(payment)) {
             return false;
         }
 
@@ -471,6 +574,13 @@ var orderGuard = {
      * @returns {boolean} True when Checkout.com accepted the reversal
      */
     reversePayment: function(payment, orderNo) {
+        // Never another site's payment that happens to carry the same order number
+        if (!ckoHelper.isOwnSitePayment(payment)) {
+            log.warn('Payment {0} was created by another site: not reversed for order {1}.', payment.id, orderNo);
+
+            return false;
+        }
+
         var captured = payment.status === 'Captured' || payment.status === 'Paid' || payment.status === 'Partially Captured';
         var action = captured ? 'refund' : 'void';
 
@@ -502,6 +612,16 @@ var orderGuard = {
      * @returns {boolean} False when the payments could not be checked
      */
     reverseStrayPayments: function(orderNo) {
+        var order = orderNo ? OrderMgr.getOrder(orderNo) : null;
+
+        // Only for an order that can no longer be placed: the payments of a
+        // placed order (or one a concurrent request may still place) are its own
+        if (order && (this.isPlaced(order) || this.isOpen(order))) {
+            log.warn('Payments of order {0} not released: the order is {1}.', orderNo, this.isPlaced(order) ? 'placed' : 'still open');
+
+            return false;
+        }
+
         var found = this.findPayments(orderNo);
         var self = this;
 

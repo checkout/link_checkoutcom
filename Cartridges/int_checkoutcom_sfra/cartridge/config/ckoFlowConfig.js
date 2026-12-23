@@ -14,7 +14,6 @@ var ckoFlowConfig = {
 
     /* Site preference ids */
     CKO_FLOW_ENABLED: 'ckoFlowEnabled',
-    CKO_FLOW_CAPTURE: 'ckoFlowCapture',
     CKO_FLOW_APPEARANCE: 'ckoFlowAppearance',
     CKO_FLOW_PAYMENT_METHODS: 'ckoFlowPaymentMethods',
     CKO_FLOW_DISPLAY_MODE: 'ckoFlowDisplayMode',
@@ -35,6 +34,11 @@ var ckoFlowConfig = {
 
     /* Service id used to read a payment back from the gateway (GET /payments/{id}) */
     VERIFY_SERVICE_PREFIX: 'cko.verify.charges.',
+
+    // The lookups of the shopper's return URLs (HandleReturn, HandleFail) run on
+    // a service of their own, so they can never suspend the one that settles
+    // orders, webhooks and polling
+    RETURN_VERIFY_SERVICE_PREFIX: 'cko.verify.returns.',
 
     /* Service id used to release funds when the order cannot be completed */
     VOID_SERVICE_PREFIX: 'cko.transaction.void.',

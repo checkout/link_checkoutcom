@@ -197,10 +197,11 @@ server.post('OnApprove', csrfProtection.validateAjaxRequest, function(req, res, 
     }
 
     // Places the order (once: a concurrent approval placing it first is a success)
-    var placeOrderResult = orderGuard.placeOrder(order, fraudDetectionStatus);
+    var placeOrderResult = orderGuard.placeOrder(order, fraudDetectionStatus, { riskFlagged: !!handlePaymentResult.riskFlagged });
     if (placeOrderResult.error) {
-        orderGuard.reverseStrayPayments(order.orderNo);
-        orderGuard.failOrder(order);
+        // Not placed: failed first, and only then is its payment released (one
+        // placed by a concurrent request keeps it)
+        orderGuard.failAndRelease(order);
         res.json({
             error: true,
             errorMessage: Resource.msg('error.technical', 'checkout', null),
