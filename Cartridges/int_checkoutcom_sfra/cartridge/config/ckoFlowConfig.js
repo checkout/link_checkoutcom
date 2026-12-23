@@ -14,7 +14,6 @@ var ckoFlowConfig = {
 
     /* Site preference ids */
     CKO_FLOW_ENABLED: 'ckoFlowEnabled',
-    CKO_FLOW_CAPTURE: 'ckoFlowCapture',
     CKO_FLOW_APPEARANCE: 'ckoFlowAppearance',
     CKO_FLOW_PAYMENT_METHODS: 'ckoFlowPaymentMethods',
     CKO_FLOW_DISPLAY_MODE: 'ckoFlowDisplayMode',

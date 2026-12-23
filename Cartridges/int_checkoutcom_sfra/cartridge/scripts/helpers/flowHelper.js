@@ -123,18 +123,12 @@ var flowHelper = {
     },
 
     /**
-     * Check whether Flow payments should be captured automatically.
-     * Falls back to the cartridge wide auto capture preference.
+     * Check whether Flow payments should be captured automatically: the
+     * cartridge wide Auto capture preference, as for every other method.
      * @returns {boolean} True when the payment should be captured
      */
     isCaptureEnabled: function() {
-        var flowCapture = ckoHelper.getValue(flowConfig.CKO_FLOW_CAPTURE);
-
-        if (flowCapture === null || flowCapture === undefined) {
-            return ckoHelper.getValue(constants.CKO_AUTO_CAPTURE) === true;
-        }
-
-        return flowCapture === true;
+        return ckoHelper.getValue(constants.CKO_AUTO_CAPTURE) === true;
     },
 
     /**
