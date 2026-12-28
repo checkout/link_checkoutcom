@@ -53,6 +53,7 @@ describe('alipayCnHelper', function () {
     beforeEach(function () {
         ckoHelperStub = {
             getValue: sinon.stub().returns('test'),
+            getReturnUrl: function (route, orderNo) { return 'https://example.com/' + route + '?ref=' + orderNo + '&rt=signed'; },
             log: sinon.stub(),
             _: sinon.stub().returns('translated'),
             gatewayClientRequest: sinon.stub(),
@@ -102,8 +103,8 @@ describe('alipayCnHelper', function () {
             assert.equal(request.source.type, 'alipay_cn');
             assert.equal(request.processing.terminal_type, 'WEB');
             assert.equal(request.processing_channel_id, 'channel456');
-            assert.equal(request.success_url, 'https://example.com/CKOMain-HandleReturn');
-            assert.equal(request.failure_url, 'https://example.com/CKOMain-HandleFail');
+            assert.equal(request.success_url, 'https://example.com/CKOMain-HandleReturn?ref=' + order.orderNo + '&rt=signed');
+            assert.equal(request.failure_url, 'https://example.com/CKOMain-HandleFail?ref=' + order.orderNo + '&rt=signed');
             assert.equal(request.metadata.payment_processor, 'CHECKOUTCOM_ALIPAYCN');
         });
 

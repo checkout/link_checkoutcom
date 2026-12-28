@@ -47,11 +47,50 @@ function getReturnedPaymentId(querystring) {
 
     keys.forEach(function(key) {
         if (!found && querystring[key]) {
-            found = querystring[key];
+            found = String(querystring[key]);
         }
     });
 
-    return found;
+    // A made-up or malformed id is never sent to Checkout.com
+    return found && ckoHelper.isGatewayId(found) ? found : null;
+}
+
+/**
+ * Whether a gateway redirect comes from a return URL this site issued for an
+ * order (its signed ref): only then is the payment looked up.
+ * @param {Object} querystring The request query string
+ * @returns {string|null} The order number the URL was issued for, or null
+ */
+function getReturnOrderNo(querystring) {
+    var ref = querystring.ref ? String(querystring.ref) : null;
+
+    return ckoHelper.isReturnToken(ref, querystring.rt) ? ref : null;
+}
+
+/**
+ * Whether an order is the requesting shopper's: the Flow order of this
+ * session, or an order of the session's customer (a guest keeps the same
+ * customer for the session). A return URL is only a link, which anyone can
+ * send to anyone: only the order's own shopper may have it failed, its basket
+ * restored, or see its confirmation page (and its token).
+ * @param {Object} req The request
+ * @param {dw.order.Order} order The order
+ * @returns {boolean} True for the shopper's own order
+ */
+function isShoppersOrder(req, order) {
+    if (!order) {
+        return false;
+    }
+
+    // eslint-disable-next-line no-undef
+    if (session.privacy.ckoFlowOrderNo && session.privacy.ckoFlowOrderNo === order.getOrderNo()) {
+        return true;
+    }
+
+    var owner = order.getCustomer ? order.getCustomer() : null;
+    var current = req && req.currentCustomer ? req.currentCustomer.raw : null;
+
+    return !!owner && !!current && owner.getID() === current.ID;
 }
 
 /**
@@ -219,6 +258,13 @@ server.post('Complete', server.middleware.https, csrfProtection.validateAjaxRequ
     var order = flowPaymentHelper.getSessionOrder(req.form.orderNo);
     var result;
 
+    if (!ckoHelper.isGatewayId(String(req.form.paymentId || ''))) {
+        // Never sent to Checkout.com; the order stays as it is
+        res.json(getPaymentErrorPayload());
+
+        return next();
+    }
+
     if (order) {
         result = flowPaymentHelper.completeOrder(order, req.form.paymentId);
     } else {
@@ -284,19 +330,27 @@ server.post('Complete', server.middleware.https, csrfProtection.validateAjaxRequ
  * shopper offsite, such as iDEAL, Klarna or Multibanco.
  */
 server.get('HandleReturn', server.middleware.https, function(req, res, next) {
-    var paymentId = getReturnedPaymentId(req.querystring);
+    // Only a return URL this site issued, with a well-formed payment id, is
+    // looked up: anything else is answered without calling Checkout.com
+    var returnOrderNo = getReturnOrderNo(req.querystring);
+    var paymentId = returnOrderNo ? getReturnedPaymentId(req.querystring) : null;
     var resolved = paymentId
-        ? flowPaymentHelper.resolveReturnOrder(paymentId)
+        ? flowPaymentHelper.resolveReturnOrder(paymentId, returnOrderNo)
         : { order: null, payment: null };
     var order = resolved.order;
+    var owned = true;
     var result;
 
     if (order) {
-        result = flowPaymentHelper.completeOrder(order, paymentId, resolved.payment);
+        // Another shopper's order (a link opened elsewhere) can only be placed
+        // by its own verified payment: never failed, nor its basket restored here
+        owned = isShoppersOrder(req, order);
+        result = flowPaymentHelper.completeOrder(order, paymentId, resolved.payment, { owned: owned });
     } else {
         // Placed first by Complete (or an earlier visit of this URL)
         var placed = resolved.payment ? flowPaymentHelper.getPlacedFlowOrder(resolved.payment.reference) : null;
 
+        owned = !placed || isShoppersOrder(req, placed);
         result = placed ? flowPaymentHelper.settlePlacedOrder(placed, resolved.payment) : null;
 
         if (!result && releaseLatePayment(resolved.payment)) {
@@ -308,12 +362,28 @@ server.get('HandleReturn', server.middleware.https, function(req, res, next) {
         }
     }
 
+    if (!owned) {
+        // Placed (or kept open) for its own shopper, who gets the confirmation
+        // email; this request is not shown the order, and keeps its own session
+        if (result && !result.error && !result.alreadyPlaced) {
+            flowPaymentHelper.sendConfirmationEmail(result.order, req.locale.id);
+        }
+
+        if (result && result.error && !result.unverified) {
+            paymentHelper.getFailurePageRedirect(res);
+        } else {
+            paymentHelper.getUnverifiedPageRedirect(res);
+        }
+
+        return next();
+    }
+
     if (!result) {
         Logger.getLogger('checkoutcom').warn(
             'Flow return received without a resolvable order or payment id.'
         );
 
-        if (paymentId && !resolved.payment) {
+        if (paymentId && !resolved.payment && !resolved.mismatch) {
             // The payment could not be read back: not a decline
             paymentHelper.getUnverifiedPageRedirect(res);
         } else {
@@ -358,7 +428,9 @@ server.get('HandleFail', server.middleware.https, function(req, res, next) {
     // (its token) or from the gateway's redirect for this order (a payment id
     // that Checkout.com confirms was made for it)
     if (order && !flowPaymentHelper.isCancelToken(req.querystring.ct, order.getOrderNo())) {
-        var returned = flowHelper.getPaymentDetails(getReturnedPaymentId(req.querystring));
+        // Looked up only for a failure URL this site issued for the order
+        var returnedId = getReturnOrderNo(req.querystring) === order.getOrderNo() ? getReturnedPaymentId(req.querystring) : null;
+        var returned = returnedId ? flowHelper.getPaymentDetails(returnedId, { returnRoute: true }) : null;
 
         if (!returned || returned.reference !== order.getOrderNo()) {
             Logger.getLogger('checkoutcom').warn('Flow HandleFail for order {0} without a cancel token or a payment of the order: the order is kept.', order.getOrderNo());

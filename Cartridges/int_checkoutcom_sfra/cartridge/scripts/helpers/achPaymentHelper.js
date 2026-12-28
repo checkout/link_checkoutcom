@@ -4,7 +4,6 @@
 var OrderMgr = require('dw/order/OrderMgr');
 var Site = require('dw/system/Site');
 var Logger = require('dw/system/Logger').getLogger('ckoPayments');
-var URLUtils = require('dw/web/URLUtils');
 
 /** Utility **/
 var ckoHelper = require('*/cartridge/scripts/helpers/ckoHelper');
@@ -67,8 +66,8 @@ var achPaymentHelper = {
                 },
                 metadata: ckoHelper.getMetadata({}, processorId),
                 billing_descriptor: ckoHelper.getBillingDescriptor(),
-                success_url: URLUtils.https('CKOMain-HandleReturn').toString(),
-                failure_url: URLUtils.https('CKOMain-HandleFail').toString(),
+                success_url: ckoHelper.getReturnUrl('CKOMain-HandleReturn', order.orderNo),
+                failure_url: ckoHelper.getReturnUrl('CKOMain-HandleFail', order.orderNo),
             };
 
             ckoHelper.log(

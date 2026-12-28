@@ -189,8 +189,8 @@ var apmHelper = {
                 reference: order.orderNo,
                 metadata: ckoHelper.getMetadata({}, processorId),
                 billing_descriptor: ckoHelper.getBillingDescriptor(),
-                success_url: URLUtils.https('CKOMain-HandleReturn').toString(),
-                failure_url: URLUtils.https('CKOMain-HandleFail').toString(),
+                success_url: ckoHelper.getReturnUrl('CKOMain-HandleReturn', order.orderNo),
+                failure_url: ckoHelper.getReturnUrl('CKOMain-HandleFail', order.orderNo),
             };
 
             // Test Klarna

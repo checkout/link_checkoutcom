@@ -51,6 +51,7 @@ function loadFlowHelper(options) {
             getBillingDescriptor: function() { return null; },
             getFormattedBillingAddress: function() { return { address_line1: '1 Main St', country: 'GB' }; },
             getMetadata: function() { return {}; },
+            getReturnUrl: function(route) { return 'https://shop.example/' + route; },
             get3Ds: function() { return { enabled: true }; },
             getShipping: function() { return { address: { address_line1: 'Unter den Linden 1', country: 'DE' } }; },
         },

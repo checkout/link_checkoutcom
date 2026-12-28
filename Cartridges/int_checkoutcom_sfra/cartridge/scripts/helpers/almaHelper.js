@@ -1,7 +1,6 @@
 'use strict';
 
 /* API Includes */
-var URLUtils = require('dw/web/URLUtils');
 var Logger = require('dw/system/Logger').getLogger('ckoPayments');
 
 /* Utility */
@@ -104,8 +103,8 @@ var almaHelper = {
                     country: billingAddress.getCountryCode().getValue(),
                 },
             },
-            failure_url: URLUtils.https('CKOMain-HandleFail').toString(),
-            success_url: URLUtils.https('CKOMain-HandleReturn').toString(),
+            failure_url: ckoHelper.getReturnUrl('CKOMain-HandleFail', order.orderNo),
+            success_url: ckoHelper.getReturnUrl('CKOMain-HandleReturn', order.orderNo),
             reference: order.orderNo,
             customer: customer,
             shipping: {

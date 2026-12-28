@@ -7,32 +7,111 @@ var applePayHelper = require('*/cartridge/scripts/helpers/applePayHelper');
 var Transaction = require('dw/system/Transaction');
 var ckoHelper = require('*/cartridge/scripts/helpers/ckoHelper');
 
+/**
+ * A request-like object over the session, for orderGuard.screenOrder: the
+ * Apple Pay hooks get no SFRA request (req.session.privacyCache is session.privacy).
+ * @returns {Object} The request
+ */
+function sessionRequest() {
+    return {
+        session: {
+            privacyCache: {
+                set: function(key, value) { session.privacy[key] = value; }, // eslint-disable-line no-undef
+            },
+        },
+    };
+}
+
+/**
+ * Authorize the Apple Pay payment of an order the platform created from the
+ * basket. The same gates as CheckoutServices-PlaceOrder and the express
+ * routes apply before anything is sent to Checkout.com: Apple Pay enabled,
+ * the session not blocked by fraud detection, and the merchant's fraud hook
+ * (a fail creates no payment; a flag is recorded on the order, which is then
+ * placed not confirmed). event.isTrusted comes from the browser and decides
+ * nothing.
+ * @param {dw.order.Order} order The order
+ * @param {Object} event The ApplePayPaymentAuthorizedEvent
+ * @returns {dw.system.Status} OK when the payment is authorized
+ */
 exports.authorizeOrderPayment = function(order, event) {
-    var isEventTrusted = Object.prototype.hasOwnProperty.call(event, 'isTrusted')
-    && event.isTrusted === true
-    && order;
-    /* eslint-disable no-param-reassign */
-    order.custom.orderProcessedByABCorNAS = ckoHelper.getNasEnabled();
+    var Logger = require('dw/system/Logger');
+    var PaymentMgr = require('dw/order/PaymentMgr');
+    var orderGuard = require('*/cartridge/scripts/helpers/orderGuard');
 
-    if (isEventTrusted) {
-        // Payment request
-        var result = applePayHelper.handleRequest(
-            event.payment.token.paymentData,
-            'CHECKOUTCOM_APPLE_PAY',
-            order.orderNo
-        );
-
-        Transaction.wrap(function() {
-            order.removeAllPaymentInstruments();
-            order.createPaymentInstrument('CHECKOUTCOM_APPLE_PAY', order.getTotalGrossPrice());
-        });
-
-        if (!result.error) {
-            return new Status(Status.OK);
-        }
+    if (!order || !event || !event.payment || !event.payment.token) {
+        return new Status(Status.ERROR);
     }
 
-    return new Status(Status.ERROR);
+    if (!ckoHelper.getValue('ckoApplePayEnabled')) {
+        Logger.getLogger('checkoutcom').warn('Apple Pay payment for order {0} refused: Apple Pay is disabled.', order.orderNo);
+
+        return new Status(Status.ERROR);
+    }
+
+    // eslint-disable-next-line no-undef
+    if (session.privacy.fraudDetectionStatus) {
+        Logger.getLogger('checkoutcom').warn('Apple Pay payment for order {0} refused: the session is blocked by fraud detection.', order.orderNo);
+
+        return new Status(Status.ERROR);
+    }
+
+    // Before the payment: a rejected order never holds one
+    var fraudDetectionStatus = orderGuard.screenOrder(sessionRequest(), order, order);
+
+    if (fraudDetectionStatus.status === 'fail') {
+        return new Status(Status.ERROR);
+    }
+
+    Transaction.wrap(function() {
+        /* eslint-disable no-param-reassign */
+        order.custom.orderProcessedByABCorNAS = ckoHelper.getNasEnabled();
+        /* eslint-enable no-param-reassign */
+    });
+
+    // Payment request
+    var result = applePayHelper.handleRequest(
+        event.payment.token.paymentData,
+        'CHECKOUTCOM_APPLE_PAY',
+        order.orderNo
+    );
+
+    if (result.error) {
+        // An error does not prove nothing was charged (a timeout, a lost
+        // response): the order is failed, then whatever it holds is released
+        orderGuard.failAndRelease(order);
+
+        return new Status(Status.ERROR);
+    }
+
+    Transaction.wrap(function() {
+        order.removeAllPaymentInstruments();
+
+        var paymentInstrument = order.createPaymentInstrument('CHECKOUTCOM_APPLE_PAY', order.getTotalGrossPrice());
+
+        paymentInstrument.paymentTransaction.setTransactionID(result.transactionID || '');
+        paymentInstrument.paymentTransaction.setPaymentProcessor(PaymentMgr.getPaymentMethod('CHECKOUTCOM_APPLE_PAY').getPaymentProcessor());
+    });
+
+    return new Status(Status.OK);
+};
+
+/**
+ * After the payment is authorized: send the shopper to CKOMain-ApplePayConfirm,
+ * which places the order only once the payment recorded on it, read back from
+ * Checkout.com, pays it. The order is not placed here: this hook may run in
+ * the platform's own transaction.
+ * @param {dw.order.Order} order The order
+ * @returns {dw.extensions.applepay.ApplePayHookResult} The redirect
+ */
+exports.placeOrder = function(order) {
+    var ApplePayHookResult = require('dw/extensions/applepay/ApplePayHookResult');
+    var URLUtils = require('dw/web/URLUtils');
+
+    return new ApplePayHookResult(
+        new Status(Status.OK),
+        URLUtils.https('CKOMain-ApplePayConfirm', 'ID', order.orderNo, 'token', order.orderToken)
+    );
 };
 
 exports.getRequest = function(basket, req) {

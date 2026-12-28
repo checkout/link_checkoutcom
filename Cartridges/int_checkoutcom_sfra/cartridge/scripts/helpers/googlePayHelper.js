@@ -2,7 +2,6 @@
 
 /* API Includes */
 var OrderMgr = require('dw/order/OrderMgr');
-var URLUtils = require('dw/web/URLUtils');
 
 /** Utility **/
 var ckoHelper = require('*/cartridge/scripts/helpers/ckoHelper');
@@ -81,8 +80,8 @@ var googlePayHelper = {
                 billing_descriptor: ckoHelper.getBillingDescriptor(),
                 shipping: ckoHelper.getShipping(order),
                 metadata: ckoHelper.getMetadata({}, processorId),
-                success_url: URLUtils.https('CKOMain-HandleReturn').toString(),
-                failure_url: URLUtils.https('CKOMain-HandleFail').toString(),
+                success_url: ckoHelper.getReturnUrl('CKOMain-HandleReturn', order.orderNo),
+                failure_url: ckoHelper.getReturnUrl('CKOMain-HandleFail', order.orderNo),
             };
 
             if (ckoHelper.getValue(constants.CKO_AUTO_CAPTURE) === true) {
@@ -112,6 +111,7 @@ var googlePayHelper = {
         var result = {
             error: !ckoHelper.paymentSuccess(gatewayResponse),
             redirectUrl: false,
+            riskFlagged: !!gatewayResponse && !!gatewayResponse.risk && gatewayResponse.risk.flagged === true,
         };
 
         // Update customer data

@@ -123,18 +123,12 @@ var flowHelper = {
     },
 
     /**
-     * Check whether Flow payments should be captured automatically.
-     * Falls back to the cartridge wide auto capture preference.
+     * Check whether Flow payments should be captured automatically: the
+     * cartridge wide Auto capture preference, as for every other method.
      * @returns {boolean} True when the payment should be captured
      */
     isCaptureEnabled: function() {
-        var flowCapture = ckoHelper.getValue(flowConfig.CKO_FLOW_CAPTURE);
-
-        if (flowCapture === null || flowCapture === undefined) {
-            return ckoHelper.getValue(constants.CKO_AUTO_CAPTURE) === true;
-        }
-
-        return flowCapture === true;
+        return ckoHelper.getValue(constants.CKO_AUTO_CAPTURE) === true;
     },
 
     /**
@@ -371,8 +365,8 @@ var flowHelper = {
                 enabled: ckoHelper.getValue(constants.CKO_ENABLE_RISK_FLAG) === true,
             },
             '3ds': ckoHelper.get3Ds(),
-            success_url: URLUtils.https('CKOFlow-HandleReturn').toString(),
-            failure_url: URLUtils.https('CKOFlow-HandleFail').toString(),
+            success_url: ckoHelper.getReturnUrl('CKOFlow-HandleReturn', order.getOrderNo()),
+            failure_url: ckoHelper.getReturnUrl('CKOFlow-HandleFail', order.getOrderNo()),
         };
 
         // The shipment is optional: digital only baskets have no shipping address.
@@ -445,19 +439,27 @@ var flowHelper = {
     /**
      * Read a payment back from the gateway (GET /payments/{id}).
      * @param {string} paymentId The payment or payment session id
+     * @param {Object} [options] returnRoute: looked up for a return URL, on the service of the return routes
      * @returns {Object|null} The payment data, or null when it cannot be read
      */
-    getPaymentDetails: function(paymentId) {
+    getPaymentDetails: function(paymentId, options) {
         if (!paymentId) {
             return null;
         }
 
-        var serviceId = flowConfig.VERIFY_SERVICE_PREFIX
-            + ckoHelper.getValue(constants.CKO_MODE) + '.service';
+        var prefix = options && options.returnRoute ? flowConfig.RETURN_VERIFY_SERVICE_PREFIX : flowConfig.VERIFY_SERVICE_PREFIX;
+        var serviceId = prefix + ckoHelper.getValue(constants.CKO_MODE) + '.service';
 
         var payment = ckoHelper.gatewayClientRequest(serviceId, { paymentToken: paymentId }, 'GET');
 
         if (!payment || typeof payment !== 'object' || !payment.id) {
+            return null;
+        }
+
+        // Another site's payment for the same order number is never applied here
+        if (!ckoHelper.isOwnSitePayment(payment)) {
+            Logger.getLogger('checkoutcom').warn('Flow payment {0} was created by another site: ignored.', payment.id);
+
             return null;
         }
 
@@ -510,7 +512,7 @@ var flowHelper = {
      * @returns {boolean} True when the payment matches the order
      */
     matchesOrder: function(payment, order) {
-        if (!payment || !order) {
+        if (!payment || !order || !ckoHelper.isOwnSitePayment(payment)) {
             return false;
         }
 

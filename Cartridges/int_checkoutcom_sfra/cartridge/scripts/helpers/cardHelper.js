@@ -3,7 +3,6 @@
 /* API Includes */
 /* global session */
 var OrderMgr = require('dw/order/OrderMgr');
-var URLUtils = require('dw/web/URLUtils');
 var Site = require('dw/system/Site');
 
 /** Utility **/
@@ -63,6 +62,7 @@ var cardHelper = {
             error: !ckoHelper.paymentSuccess(gatewayResponse),
             redirectUrl: false,
             transactionID: gatewayResponse ? gatewayResponse.id : null,
+            riskFlagged: !!gatewayResponse && !!gatewayResponse.risk && gatewayResponse.risk.flagged === true,
         };
 
         // Handle the response
@@ -158,8 +158,8 @@ var cardHelper = {
                     network: formattedIP
                 }
              },
-            success_url: URLUtils.https('CKOMain-HandleReturn').toString(),
-            failure_url: URLUtils.https('CKOMain-HandleFail').toString(),
+            success_url: ckoHelper.getReturnUrl('CKOMain-HandleReturn', orderNumber),
+            failure_url: ckoHelper.getReturnUrl('CKOMain-HandleFail', orderNumber),
             metadata: metadata,
             udf5: udf5Metadata,
         };

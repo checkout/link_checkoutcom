@@ -47,6 +47,24 @@ function isPaidAmount(order, payment) {
 }
 
 /**
+ * A payment without this site's marker (created before it was added, or by
+ * another channel of the account) places an order that already recorded its
+ * payment only when it is that payment: its reference alone is not enough.
+ * @param {dw.order.Order} order The order
+ * @param {Object} payment The payment read back from Checkout.com
+ * @returns {boolean} True when the payment may place the order
+ */
+function isRecordedOrMarked(order, payment) {
+    if (ckoHelper.isMarkedForSite(payment)) {
+        return true;
+    }
+
+    var recorded = orderGuard.recordedPaymentIds(order);
+
+    return recorded.length === 0 || recorded.indexOf(payment.id) !== -1;
+}
+
+/**
  * Whether a verified payment counts as a success for its order. Tamara and
  * Alipay settle as Captured or Pending; the other methods by their response
  * code, or by their type for vouchers and redirect methods.
@@ -55,7 +73,8 @@ function isPaidAmount(order, payment) {
  * @returns {boolean} True when the order may be placed
  */
 function isReturnSuccess(order, payment) {
-    if (!order || !payment || typeof payment !== 'object' || !payment.id || !isPaidAmount(order, payment)) {
+    if (!order || !payment || typeof payment !== 'object' || !payment.id || !isPaidAmount(order, payment)
+        || !ckoHelper.isOwnSitePayment(payment) || !isRecordedOrMarked(order, payment)) {
         return false;
     }
 
@@ -69,46 +88,87 @@ function isReturnSuccess(order, payment) {
 }
 
 /**
- * Read back the payment a gateway redirect is about, and load its order. With a
- * cko-session-id the payment is fetched by id; without one it is found by the
- * order reference: the query string itself is never trusted.
+ * Read back the payment a gateway redirect is about, and load its order.
+ *
+ * Only a return URL this site issued for an order is looked up: it carries
+ * the order number (ref) and a value only the storefront can compute (rt).
+ * Anything else, including made-up or malformed payment ids, is answered
+ * without calling Checkout.com, so anonymous requests cannot exhaust the
+ * verification service. The lookup runs on a service of its own.
+ *
+ * With a cko-session-id the payment is fetched by id; without one it is found
+ * by the order reference: the query string itself is never trusted, and the
+ * payment must be for the order the URL was issued for.
  * @param {Object} querystring The redirect query string
  * @returns {Object} payment, order, unverified (Checkout.com could not be asked)
  */
 function verifyRedirect(querystring) {
+    var none = { payment: null, order: null, unverified: false };
+    var signedRef = querystring.ref ? String(querystring.ref) : null;
+    // A payment context created before its order (Tabby) returns with a value
+    // of the shopper's own session instead
+    var ref = ckoHelper.isReturnToken(signedRef, querystring.rt)
+        ? signedRef
+        : ckoHelper.getContextReturnOrder(querystring.ctx);
+
+    if (!ref) {
+        Logger.getLogger('checkoutcom').warn('Return request without a valid return token: not looked up.');
+
+        return none;
+    }
+
     var mode = ckoHelper.getValue(constants.CKO_MODE);
-    var verifyService = 'cko.verify.charges.' + mode + '.service';
+    var verifyService = 'cko.verify.returns.' + mode + '.service';
     var payment = null;
+    var byReference = false;
 
     if (querystring['cko-session-id']) {
+        if (!ckoHelper.isGatewayId(String(querystring['cko-session-id']))) {
+            Logger.getLogger('checkoutcom').warn('Return for order {0} with a malformed cko-session-id: not looked up.', ref);
+
+            return none;
+        }
+
         payment = ckoHelper.gatewayClientRequest(verifyService, { paymentToken: querystring['cko-session-id'] });
-    } else if (querystring.reference) {
-        var found = orderGuard.findPayments(querystring.reference);
+    } else {
+        if (querystring.reference && String(querystring.reference) !== ref) {
+            return none;
+        }
+
+        var found = orderGuard.findPayments(ref, verifyService);
 
         if (!found.ok) {
             return { payment: null, order: null, unverified: true };
         }
 
         if (found.payments.length === 0) {
-            return { payment: null, order: OrderMgr.getOrder(querystring.reference), unverified: false, byReference: true };
+            return { payment: null, order: OrderMgr.getOrder(ref), unverified: false, byReference: true };
         }
 
         payment = ckoHelper.gatewayClientRequest(verifyService, { paymentToken: found.payments[0].id });
-
-        if (payment && typeof payment === 'object' && payment.reference) {
-            // A reference is guessable: it may place an order its payment pays,
-            // never fail one
-            return { payment: payment, order: OrderMgr.getOrder(payment.reference), unverified: false, byReference: true };
-        }
-    } else {
-        return { payment: null, order: null, unverified: false };
+        byReference = true;
     }
 
     if (!payment || typeof payment !== 'object' || !payment.reference) {
         return { payment: null, order: null, unverified: true };
     }
 
-    return { payment: payment, order: OrderMgr.getOrder(payment.reference), unverified: false };
+    if (!ckoHelper.isOwnSitePayment(payment)) {
+        // Another site's payment with an order number that also exists here
+        Logger.getLogger('checkoutcom').warn('Return for payment {0} of another site: ignored.', payment.id);
+
+        return none;
+    }
+
+    if (String(payment.reference) !== ref) {
+        Logger.getLogger('checkoutcom').warn('Return for order {0} names payment {1} of order {2}: ignored.', ref, payment.id, payment.reference);
+
+        return none;
+    }
+
+    // A reference alone is not the gateway's redirect for a payment: it may
+    // place an order its payment pays, never fail one
+    return { payment: payment, order: OrderMgr.getOrder(payment.reference), unverified: false, byReference: byReference };
 }
 
 /**
@@ -126,6 +186,53 @@ function isShoppersOrder(req, order) {
     var current = req && req.currentCustomer ? req.currentCustomer.raw : null;
 
     return !!customer && !!current && customer.getID() === current.ID;
+}
+
+/**
+ * Whether the order is an ACH order of the current shopper, still waiting for
+ * its payment: paid with CHECKOUTCOM_ACH (gift certificates aside) and nothing
+ * else. The Plaid routes act on nothing else, so an order number and token of
+ * another payment method's order can neither fail it nor reverse its payment.
+ * @param {Object} req The request
+ * @param {dw.order.Order} order The order
+ * @returns {boolean} True when the Plaid routes may act on the order
+ */
+function isShoppersAchOrder(req, order) {
+    if (!order || !isShoppersOrder(req, order)) {
+        return false;
+    }
+
+    var instruments = order.getPaymentInstruments().toArray();
+    var ach = instruments.filter(function(instrument) { return instrument.getPaymentMethod() === 'CHECKOUTCOM_ACH'; });
+    var others = instruments.filter(function(instrument) {
+        return instrument.getPaymentMethod() !== 'CHECKOUTCOM_ACH' && instrument.getPaymentMethod() !== 'GIFT_CERTIFICATE';
+    });
+
+    return ach.length > 0 && others.length === 0;
+}
+
+/**
+ * A payment that went through for an order that can no longer be placed.
+ * Failed before it was placed: a late success must not keep the money. A
+ * cancelled or replaced order was placed and then closed by the merchant:
+ * what happens to its payment is the merchant's decision, so only a payment
+ * it was never placed with is released. Placed orders are never touched.
+ * @param {dw.order.Order} order The closed order
+ * @param {Object} payment The payment read back from Checkout.com
+ * @param {boolean} success Whether the payment counts as a success for the order
+ */
+function releaseClosedOrderPayment(order, payment, success) {
+    var current = orderGuard.reload(order);
+
+    if (!current || orderGuard.isPlaced(current) || orderGuard.isOpen(current)) {
+        return;
+    }
+
+    var funding = payment && payment.id ? orderGuard.recordedPaymentIds(current).indexOf(payment.id) !== -1 : true;
+
+    if (success && orderGuard.isLive(payment) && (orderGuard.isFailed(current) || !funding)) {
+        orderGuard.reversePayment(payment, current.getOrderNo());
+    }
 }
 
 /**
@@ -176,18 +283,7 @@ function settleRedirect(req, res, verified) {
     }
 
     if (!orderGuard.isOpen(order)) {
-        // The order was given up before it was placed (failed): a late success
-        // must not keep the money. A cancelled or replaced order was placed and
-        // then closed by the merchant: what happens to its payment is the
-        // merchant's decision, so only a payment it was never placed with is
-        // released. This request only carries a guessable order number.
-        var failed = order.getStatus().getValue() === require('dw/order/Order').ORDER_STATUS_FAILED;
-        var funding = payment && payment.id ? orderGuard.recordedPaymentIds(order).indexOf(payment.id) !== -1 : true;
-
-        if (success && orderGuard.isLive(payment) && (failed || !funding)) {
-            orderGuard.reversePayment(payment, order.getOrderNo());
-        }
-
+        releaseClosedOrderPayment(order, payment, success);
         paymentHelper.getFailurePageRedirect(res);
 
         return;
@@ -213,13 +309,18 @@ function settleRedirect(req, res, verified) {
 
     // A pending payment (Tamara, Alipay+) has not paid yet: the order is not
     // exported until a webhook confirms it
-    var placed = orderGuard.placeOrder(order, null, { awaitingPayment: payment.status === 'Pending' });
+    var placed = orderGuard.placeOrder(order, null, { awaitingPayment: payment.status === 'Pending', payment: payment });
 
     if (placed.error) {
-        // Not placed (and not by anyone else): release the payment, give the basket back
-        orderGuard.reversePayment(payment, order.getOrderNo());
-
-        if (owned && orderGuard.failOrder(placed.order)) {
+        if (placed.closed) {
+            // Failed or cancelled by another request meanwhile
+            releaseClosedOrderPayment(placed.order, payment, success);
+        } else if (owned && orderGuard.failAndRelease(placed.order, payment)) {
+            // Still open and the shopper's own: failed here first, and only then
+            // is the payment released and the basket given back. Another request
+            // (a link opened elsewhere) changes nothing: a retry or the webhooks
+            // settle the order, and no payment is reversed under an order that a
+            // concurrent request may still place
             ckoHelper.checkAndRestoreBasket(placed.order);
         }
 
@@ -297,13 +398,13 @@ function settlePolledOrder(res, order, notification, paymentMethodId, mailbox) {
     // Once only: a concurrent poll placing it first is a success. A payment
     // not captured yet is not exported until its capture webhook
     var paid = payment.status === 'Captured' || payment.status === 'Paid';
-    var placeOrderResult = orderGuard.placeOrder(order, null, { awaitingPayment: !paid });
+    var placeOrderResult = orderGuard.placeOrder(order, null, { awaitingPayment: !paid, payment: payment });
 
     if (placeOrderResult.error) {
-        // Not placed, and not by anyone else: release the payment, fail the order;
-        // the record is done with, so a later poll does not act on it again
-        orderGuard.reverseStrayPayments(orderNo);
-        orderGuard.failOrder(order);
+        // Not placed, and not by anyone else: fail the order, and only then
+        // release the payment; the record is done with, so a later poll does
+        // not act on it again
+        orderGuard.failAndRelease(order);
         mailbox.deleteWebhookNotification(orderNo, paymentId);
         res.json({ status: 'error' });
 
@@ -365,6 +466,16 @@ server.post('HandleWebhook', server.middleware.https, function(req, res, next) {
         hook = JSON.parse(request.body);
     } catch (e) {
         hook = null;
+    }
+
+    if (hook && hook.data && !ckoHelper.isOwnSitePayment(hook.data)) {
+        // An event of another site sharing the Checkout.com account (the same
+        // order number may exist here): acknowledged, never applied. Events
+        // without the marker (payments created before it) are applied as before
+        Logger.getLogger('checkoutcom').info('Webhook {0} ({1}) is for a payment of site {2}: ignored.', hook.id, hook.type, hook.data.metadata.site_id);
+        res.json({ response: Resource.msg('cko.webhook.success', 'cko', null) });
+
+        return next();
     }
 
     if (hook && hook.id && orderGuard.isWebhookApplied(hook.id)) {
@@ -962,7 +1073,8 @@ server.post('GetPlaidLinkToken', server.middleware.https, csrfProtection.validat
 
     var failureUrl = paymentHelper.getPaymentErrorUrl(paymentHelper.PAYMENT_ERRORS.INVALID, true).toString();
 
-    if (!order || order.orderToken !== token) {
+    if (!order || order.orderToken !== token || !isShoppersAchOrder(req, order) || !orderGuard.isOpen(order)) {
+        Logger.getLogger('checkoutcom').warn('GetPlaidLinkToken refused: not an open ACH order of this shopper.');
         res.json({ error: true, failureUrl: failureUrl });
         return next();
     }
@@ -1040,6 +1152,14 @@ server.post('ProcessAchPayment', server.middleware.https, csrfProtection.validat
         return next();
     }
 
+    // Only an ACH order of this shopper: nothing is called, reversed or
+    // changed for any other order
+    if (!isShoppersAchOrder(req, order)) {
+        Logger.getLogger('checkoutcom').warn('ProcessAchPayment refused for order {0}: not an ACH order of this shopper.', orderNo);
+        res.json({ error: true, failureUrl: failureUrl });
+        return next();
+    }
+
     // Submitted once: a repeated request (double callback, refresh) must not
     // charge the account again
     var achInstruments = order.getPaymentInstruments('CHECKOUTCOM_ACH').toArray();
@@ -1110,9 +1230,9 @@ server.post('ProcessAchPayment', server.middleware.https, csrfProtection.validat
         var paymentResult = achPaymentHelper.handleRequest('CHECKOUTCOM_ACH', orderNo, processorToken);
 
         if (paymentResult.error) {
-            // A failure (or a timeout) may still have created the payment
-            orderGuard.reverseStrayPayments(orderNo);
-            orderGuard.failOrder(order);
+            // A failure (or a timeout) may still have created the payment: the
+            // order is failed first, and only then is it released
+            orderGuard.failAndRelease(order);
             res.json({ error: true, failureUrl: failureUrl });
             return next();
         }
@@ -1132,10 +1252,96 @@ server.post('ProcessAchPayment', server.middleware.https, csrfProtection.validat
         res.json({ error: false, pending: true });
     } catch (e) {
         ckoHelper.log('ProcessAchPayment exception', e.message);
-        orderGuard.reverseStrayPayments(orderNo);
-        orderGuard.failOrder(order);
+        orderGuard.failAndRelease(order);
         res.json({ error: true, failureUrl: failureUrl });
     }
+
+    return next();
+});
+
+/**
+ * Places an Apple Pay order (the redirect of the paymentAuthorized.placeOrder
+ * hook): only the shopper's own order, with its token, and only once the
+ * payment recorded on it, read back from Checkout.com, pays it. A flag of the
+ * fraud hook, recorded before the payment, leaves the order not confirmed.
+ * An order that cannot be placed is failed, and only then is its payment released.
+ * @returns {string} The controller response
+ */
+server.get('ApplePayConfirm', server.middleware.https, function(req, res, next) {
+    var order = OrderMgr.getOrder(req.querystring.ID);
+
+    if (!order || !req.querystring.token || order.orderToken !== req.querystring.token || !isShoppersOrder(req, order)
+        || order.getPaymentInstruments('CHECKOUTCOM_APPLE_PAY').toArray().length === 0) {
+        paymentHelper.getFailurePageRedirect(res);
+
+        return next();
+    }
+
+    if (orderGuard.isPlaced(order)) {
+        paymentHelper.getConfirmationPageRedirect(res, order);
+
+        return next();
+    }
+
+    if (!orderGuard.isOpen(order)) {
+        paymentHelper.getFailurePageRedirect(res);
+
+        return next();
+    }
+
+    var paymentId = recordedPaymentId(order, 'CHECKOUTCOM_APPLE_PAY');
+    var payment = paymentId ? orderGuard.readPayment(paymentId) : null;
+
+    if (!payment) {
+        // Not known, or Checkout.com could not be asked: never a decline
+        paymentHelper.getUnverifiedPageRedirect(res);
+
+        return next();
+    }
+
+    if (!orderGuard.isPaymentFor(order, payment)) {
+        Logger.getLogger('checkoutcom').warn('Apple Pay order {0}: payment {1} ({2}) does not pay it.', order.orderNo, payment.id, payment.status);
+
+        if (orderGuard.failAndRelease(order, payment)) {
+            ckoHelper.checkAndRestoreBasket(order);
+        }
+
+        paymentHelper.getFailurePageRedirect(res);
+
+        return next();
+    }
+
+    var placed = orderGuard.placeOrder(order, null, { payment: payment });
+
+    if (placed.error) {
+        if (orderGuard.failAndRelease(placed.order, payment)) {
+            ckoHelper.checkAndRestoreBasket(placed.order);
+        }
+
+        paymentHelper.getFailurePageRedirect(res);
+
+        return next();
+    }
+
+    try {
+        Transaction.wrap(function() {
+            if (payment.status === 'Captured') {
+                placed.order.setPaymentStatus(placed.order.PAYMENT_STATUS_PAID);
+            }
+        });
+    } catch (e) {
+        Logger.getLogger('checkoutcom').warn('Apple Pay order {0}: payment status not updated after placement: {1}', placed.order.orderNo, e.message);
+    }
+
+    if (!placed.alreadyPlaced && placed.order.getCustomerEmail()) {
+        try {
+            require('*/cartridge/scripts/checkout/checkoutHelpers').sendConfirmationEmail(placed.order, req.locale.id);
+        } catch (e) {
+            Logger.getLogger('checkoutcom').error('Apple Pay order {0}: confirmation email not sent: {1}', placed.order.orderNo, e.message);
+        }
+    }
+
+    paymentHelper.getConfirmationPageRedirect(res, placed.order);
 
     return next();
 });

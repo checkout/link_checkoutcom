@@ -9,6 +9,7 @@
 var assert = require('chai').assert;
 var sinon = require('sinon');
 var proxyquire = require('proxyquire').noCallThru().noPreserveCache();
+var withSiteMarker = require('../support/siteMarker').withSiteMarker;
 
 var CARTRIDGE = '../../Cartridges/int_checkoutcom_sfra/cartridge';
 var constants = require(CARTRIDGE + '/config/constants');
@@ -123,7 +124,7 @@ function fakes(ordersByNo, overrides) {
         },
     };
 
-    var ckoHelper = {
+    var ckoHelper = withSiteMarker({
         getValue: function() { return 'sandbox'; },
         // The fake orders are for EUR 45.00
         getAmount: function() { return '4500'; },
@@ -134,7 +135,7 @@ function fakes(ordersByNo, overrides) {
 
             return options.gateway ? options.gateway(serviceId, data, method) : null;
         },
-    };
+    });
 
     var CustomObjectMgr = {
         getCustomObject: function(type, key) { return objects[type + '/' + key] || null; },
@@ -233,6 +234,51 @@ describe('orderGuard: placing an order once', function() {
     });
 });
 
+describe('orderGuard: a payment flagged by a Checkout.com risk rule', function() {
+    it('places the order not confirmed and records the flag, with no webhook', function() {
+        var order = makeOrder();
+        var env = fakes({ '00001': order });
+
+        loadGuard(env).placeOrder(order, null, { payment: { id: 'pay_1', status: 'Authorized', risk: { flagged: true } } });
+
+        assert.deepEqual(env.calls.placed, ['00001']);
+        assert.equal(order.confirmationStatus, ORDER.CONFIRMATION_STATUS_NOTCONFIRMED);
+        assert.isTrue(order.custom.ckoFraudFlagged);
+        assert.equal(order.exportStatus, ORDER.EXPORT_STATUS_READY);
+    });
+
+    it('takes the flag of the response the placing request received (card, wallets, PayPal, Klarna)', function() {
+        var order = makeOrder();
+        var env = fakes({ '00001': order });
+
+        loadGuard(env).placeOrder(order, { status: 'success' }, { riskFlagged: true });
+
+        assert.equal(order.confirmationStatus, ORDER.CONFIRMATION_STATUS_NOTCONFIRMED);
+        assert.isTrue(order.custom.ckoFraudFlagged);
+    });
+
+    it('a later capture or return never confirms it', function() {
+        var order = makeOrder();
+        var env = fakes({ '00001': order });
+        var guard = loadGuard(env);
+
+        guard.placeOrder(order, null, { riskFlagged: true });
+
+        assert.equal(guard.confirmationStatusFor(order), ORDER.CONFIRMATION_STATUS_NOTCONFIRMED);
+        assert.equal(guard.confirmationStatusFor(order, null, { risk: { flagged: false } }), ORDER.CONFIRMATION_STATUS_NOTCONFIRMED);
+    });
+
+    it('an unflagged payment confirms the order as before', function() {
+        var order = makeOrder();
+        var env = fakes({ '00001': order });
+
+        loadGuard(env).placeOrder(order, null, { payment: { id: 'pay_1', status: 'Authorized', risk: { flagged: false } } });
+
+        assert.equal(order.confirmationStatus, ORDER.CONFIRMATION_STATUS_CONFIRMED);
+        assert.isUndefined(order.custom.ckoFraudFlagged);
+    });
+});
+
 describe('orderGuard: failing only an open order', function() {
     it('fails an open order and leaves a placed one alone', function() {
         var open = makeOrder();
@@ -293,6 +339,117 @@ describe('orderGuard: payments left behind by a failed order', function() {
         var env = fakes({}, { gateway: function() { return 504; } });
 
         assert.isFalse(loadGuard(env).reverseStrayPayments('00001'));
+    });
+});
+
+describe('orderGuard: failing first, releasing only a failed order', function() {
+    function gateway(payments) {
+        return function(serviceId, data) {
+            if (data.query) {
+                return { data: payments };
+            }
+
+            return { action_id: 'act_' + data.chargeId };
+        };
+    }
+
+    function reversals(env) {
+        return env.calls.gateway.filter(function(call) { return call.data.chargeId; }).map(function(call) { return call.data.chargeId; });
+    }
+
+    it('fails an open order, then releases its payment', function() {
+        var order = makeOrder();
+        var env = fakes({ '00001': order }, { gateway: gateway([]) });
+
+        assert.isTrue(loadGuard(env).failAndRelease(order, { id: 'pay_1', status: 'Authorized' }));
+        assert.deepEqual(env.calls.failed, ['00001']);
+        assert.deepEqual(reversals(env), ['pay_1']);
+    });
+
+    it('an order placed by a concurrent request before it is failed keeps its payment', function() {
+        var stale = makeOrder();
+        var stored = makeOrder({ status: ORDER.ORDER_STATUS_NEW });
+        var env = fakes({ '00001': stored }, { gateway: gateway([{ id: 'pay_1', status: 'Captured', reference: '00001' }]) });
+        var guard = loadGuard(env);
+
+        assert.isFalse(guard.failAndRelease(stale, { id: 'pay_1', status: 'Captured' }));
+        assert.isFalse(guard.failAndRelease(stale));
+        assert.deepEqual(env.calls.failed, []);
+        assert.deepEqual(reversals(env), []);
+    });
+
+    it('an order failed by another request still has its payment released, but this call reports it did not fail it', function() {
+        var order = makeOrder({ status: ORDER.ORDER_STATUS_FAILED });
+        var env = fakes({ '00001': order }, { gateway: gateway([]) });
+
+        assert.isFalse(loadGuard(env).failAndRelease(order, { id: 'pay_1', status: 'Authorized' }));
+        assert.deepEqual(reversals(env), ['pay_1']);
+    });
+
+    it('a cancelled order keeps its payment: the merchant decides', function() {
+        var order = makeOrder({ status: ORDER.ORDER_STATUS_CANCELLED });
+        var env = fakes({ '00001': order }, { gateway: gateway([]) });
+
+        assert.isFalse(loadGuard(env).failAndRelease(order, { id: 'pay_1', status: 'Captured' }));
+        assert.deepEqual(reversals(env), []);
+    });
+
+    it('the payments of a placed or still open order are never released by reference', function() {
+        var placed = makeOrder({ status: ORDER.ORDER_STATUS_NEW });
+        var open = makeOrder({ orderNo: '00002' });
+        var env = fakes({ '00001': placed, '00002': open }, {
+            gateway: gateway([{ id: 'pay_1', status: 'Captured', reference: '00001' }, { id: 'pay_2', status: 'Captured', reference: '00002' }]),
+        });
+        var guard = loadGuard(env);
+
+        assert.isFalse(guard.reverseStrayPayments('00001'));
+        assert.isFalse(guard.reverseStrayPayments('00002'));
+        assert.deepEqual(env.calls.gateway, []);
+    });
+
+    it('a placement that loses a write to a webhook note is retried on a fresh copy and places the order', function() {
+        var order = makeOrder();
+        var attempts = 0;
+        var env = fakes({ '00001': order }, {
+            placeOrder: function(current) {
+                attempts++;
+
+                if (attempts === 1) {
+                    throw new Error('ORMOptimisticLockingException');
+                }
+
+                current.status = ORDER.ORDER_STATUS_NEW; // eslint-disable-line no-param-reassign
+
+                return { isError: function() { return false; } };
+            },
+        });
+        var result = loadGuard(env).placeOrder(order);
+
+        assert.isFalse(result.error);
+        assert.isFalse(result.alreadyPlaced);
+        assert.equal(attempts, 2);
+    });
+
+    it('failing an order that loses a write to a webhook note is retried on a fresh copy', function() {
+        var order = makeOrder();
+        var attempts = 0;
+        var env = fakes({ '00001': order });
+
+        env.stubs['dw/system/Transaction'] = {
+            wrap: function(fn) {
+                attempts++;
+
+                if (attempts === 1) {
+                    throw new Error('ORMOptimisticLockingException');
+                }
+
+                return fn();
+            },
+        };
+
+        assert.isTrue(loadGuard(env).failOrder(order));
+        assert.equal(attempts, 2);
+        assert.equal(order.status, ORDER.ORDER_STATUS_FAILED);
     });
 });
 
@@ -505,6 +662,88 @@ describe('Flow: completion races (flowPaymentHelper)', function() {
 
         assert.equal(loadFlow(env).helper.releaseOrder(order).status, 'failed');
         assert.deepEqual(env.calls.failed, ['00001']);
+    });
+});
+
+describe('Flow: a return opened by another shopper (flowPaymentHelper)', function() {
+    var restore;
+
+    function loadFlow(env) {
+        restore = sinon.stub();
+
+        return proxyquire(CARTRIDGE + '/scripts/helpers/flowPaymentHelper', Object.assign({}, env.stubs, {
+            'dw/order/BasketMgr': { getCurrentBasket: function() { return null; } },
+            'dw/order/PaymentMgr': { getPaymentMethod: function() { return { getPaymentProcessor: function() { return {}; } }; } },
+            'dw/order/PaymentTransaction': { TYPE_AUTH: 'AUTH', TYPE_CAPTURE: 'CAPTURE' },
+            '*/cartridge/scripts/checkout/checkoutHelpers': {},
+            '*/cartridge/scripts/helpers/ckoHelper': Object.assign({ log: function() {}, checkAndRestoreBasket: restore }, env.stubs['*/cartridge/scripts/helpers/ckoHelper']),
+            '*/cartridge/scripts/helpers/flowHelper': {
+                getPaymentDetails: sinon.stub().returns(null),
+                matchesOrder: function() { return true; },
+                isApproved: function(payment) { return payment.status === 'Authorized' || payment.status === 'Captured'; },
+                isPending: function(payment) { return payment.status === 'Pending'; },
+            },
+            '*/cartridge/scripts/helpers/orderGuard': loadGuard(env),
+            '*/cartridge/config/ckoFlowConfig': flowConfig,
+        }));
+    }
+
+    function ownedOrder(ownerId) {
+        var order = makeOrder({ instruments: [{ method: flowConfig.PAYMENT_METHOD_ID }] });
+
+        order.getCustomer = function() { return { getID: function() { return ownerId; } }; };
+
+        return order;
+    }
+
+    afterEach(function() {
+        delete global.customer;
+    });
+
+    it('a declined payment of another shopper\'s order leaves the order open and this basket unchanged', function() {
+        var order = ownedOrder('owner');
+        var env = fakes({ '00001': order });
+
+        global.customer = { getID: function() { return 'requester'; } };
+
+        var result = loadFlow(env).completeOrder(order, 'pay_1', { id: 'pay_1', status: 'Declined', reference: '00001' }, { owned: false });
+
+        assert.isTrue(result.error);
+        assert.equal(order.status, ORDER.ORDER_STATUS_CREATED);
+        assert.deepEqual(env.calls.failed, []);
+        assert.isFalse(restore.called);
+    });
+
+    it('an approved payment still places another shopper\'s order', function() {
+        var order = ownedOrder('owner');
+        var env = fakes({ '00001': order });
+        var result = loadFlow(env).completeOrder(order, 'pay_1', { id: 'pay_1', status: 'Authorized', reference: '00001', amount: 4500, currency: 'EUR' }, { owned: false });
+
+        assert.isFalse(result.error);
+        assert.deepEqual(env.calls.placed, ['00001']);
+    });
+
+    it('the shopper\'s own declined order is failed and its basket given back', function() {
+        var order = ownedOrder('owner');
+        var env = fakes({ '00001': order });
+
+        global.customer = { getID: function() { return 'owner'; } };
+        loadFlow(env).completeOrder(order, 'pay_1', { id: 'pay_1', status: 'Declined', reference: '00001' });
+
+        assert.deepEqual(env.calls.failed, ['00001']);
+        assert.isTrue(restore.calledOnce);
+    });
+
+    it('a failed order is never restored into the basket of another customer', function() {
+        var order = ownedOrder('owner');
+        var env = fakes({ '00001': order });
+        var helper = loadFlow(env);
+
+        global.customer = { getID: function() { return 'requester'; } };
+        helper.failOrder(order);
+
+        assert.deepEqual(env.calls.failed, ['00001']);
+        assert.isFalse(restore.called);
     });
 });
 
