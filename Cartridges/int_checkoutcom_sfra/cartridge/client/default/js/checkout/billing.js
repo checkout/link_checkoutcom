@@ -90,4 +90,30 @@ base.selectBillingAddress = function() {
     });
 };
 
+/**
+ * Whether the page has the card form: it does not when the card payment method
+ * is disabled, for example when Flow is used instead of the individual methods.
+ * The base functions below assume it is always there and throw without it, which
+ * stops the checkout.
+ * @returns {boolean} True when there is a card number field
+ */
+function hasCardForm() {
+    return $('input[name$=cardNumber]').length > 0;
+}
+
+var baseUpdatePaymentInstrument = base.methods.validateAndUpdateBillingPaymentInstrument;
+var baseHandleCreditCardNumber = base.handleCreditCardNumber;
+
+base.methods.validateAndUpdateBillingPaymentInstrument = function(order) {
+    if (hasCardForm()) {
+        baseUpdatePaymentInstrument(order);
+    }
+};
+
+base.handleCreditCardNumber = function() {
+    if (hasCardForm()) {
+        baseHandleCreditCardNumber();
+    }
+};
+
 module.exports = base;

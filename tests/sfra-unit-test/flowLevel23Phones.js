@@ -37,6 +37,9 @@ function address(values) {
 function loadFlowHelper(options) {
     return proxyquire(SFRA + '/scripts/helpers/flowHelper', {
         'dw/system/Logger': { getLogger: function() { return { info: function() {}, warn: function() {}, error: function() {} }; } },
+        'dw/value/Money': {},
+        'dw/util/StringUtils': {},
+        'dw/system/Transaction': {},
         'dw/web/Resource': { msg: function(key) { return key; } },
         'dw/system/Site': { getCurrent: function() { return { getDefaultLocale: function() { return 'en_US'; } }; } },
         'dw/order/TaxMgr': { TAX_POLICY_NET: 1, TAX_POLICY_GROSS: 0, getTaxationPolicy: function() { return options.taxPolicy; } },

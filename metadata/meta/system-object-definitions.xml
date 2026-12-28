@@ -1048,7 +1048,7 @@
             </attribute-definition>
             <attribute-definition attribute-id="ckoFlowDisplayMode">
                 <display-name xml:lang="x-default">Flow Display Mode</display-name>
-                <description xml:lang="x-default">Where Flow is shown after the shopper places the order. Inline: in the place order step of the checkout page, below the payment summary. Separate page: on a dedicated Checkout.com Flow page. The separate page is also used as a fallback when Flow cannot be shown inline.</description>
+                <description xml:lang="x-default">Where Flow is shown. Inline: after the shopper places the order, in the place order step of the checkout page, below the payment summary. Separate page: on a dedicated Checkout.com Flow page. The separate page is also used as a fallback when Flow cannot be shown inline. Card form in the payment step: the card is entered before the review step and charged when the order is placed; cards only, without Apple Pay, Google Pay or other payment methods.</description>
                 <type>enum-of-string</type>
                 <mandatory-flag>false</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -1062,7 +1062,28 @@
                         <display xml:lang="x-default">Separate page</display>
                         <value>page</value>
                     </value-definition>
+                    <value-definition>
+                        <display xml:lang="x-default">Card form in the payment step</display>
+                        <value>card</value>
+                    </value-definition>
                 </value-definitions>
+            </attribute-definition>
+            <attribute-definition attribute-id="ckoFlowSurchargeEnabled">
+                <display-name xml:lang="x-default">Enable Surcharge</display-name>
+                <description xml:lang="x-default">Add the surcharge percentage (Surcharge Amount) to the order and to the amount charged when the shopper pays with a commercial card (card category COMMERCIAL). Other cards, wallets and payment methods are not surcharged.</description>
+                <type>boolean</type>
+                <mandatory-flag>false</mandatory-flag>
+                <externally-managed-flag>false</externally-managed-flag>
+                <default-value>false</default-value>
+            </attribute-definition>
+            <attribute-definition attribute-id="ckoFlowSurchargeAmount">
+                <display-name xml:lang="x-default">Surcharge Amount</display-name>
+                <description xml:lang="x-default">Percentage of the order total (shipping and tax included) added when the shopper pays with a commercial card. For example, 2.8 means 2.8%: an order of 100.00 is charged 102.80. Enter a number above 0 and up to 100, without the % sign, with a dot and up to two decimals. Any other value cannot be saved. If this is empty, no surcharge is applied.</description>
+                <type>string</type>
+                <mandatory-flag>false</mandatory-flag>
+                <externally-managed-flag>false</externally-managed-flag>
+                <min-length>0</min-length>
+                <regex>^(|(?!0{1,2}(\.0{1,2})?$)(100(\.0{1,2})?|[0-9]{1,2}(\.[0-9]{1,2})?))$</regex>
             </attribute-definition>
         </custom-attribute-definitions>
 
@@ -1207,6 +1228,8 @@
                 <attribute attribute-id="ckoFlowPaymentMethods"/>
                 <attribute attribute-id="ckoFlowAppearance"/>
                 <attribute attribute-id="ckoFlowDisplayMode"/>
+                <attribute attribute-id="ckoFlowSurchargeEnabled"/>
+                <attribute attribute-id="ckoFlowSurchargeAmount"/>
             </attribute-group>
        </group-definitions>
        

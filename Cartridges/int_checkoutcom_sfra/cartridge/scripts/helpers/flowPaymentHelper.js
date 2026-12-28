@@ -679,6 +679,7 @@ var flowPaymentHelper = {
         /* eslint-disable no-undef */
         session.privacy.ckoFlowOrderNo = null;
         session.privacy.ckoFlowSessionId = null;
+        session.privacy.ckoFlowCardSessionId = null;
         session.privacy.ckoFlowCancelToken = null;
         session.privacy.ckoFlowCancelOrderNo = null;
         /* eslint-enable no-undef */

@@ -71,6 +71,28 @@ In inline mode that page is also used as the fallback whenever the inline mount 
 possible (for example a network error while fetching the session), so
 an order can always still be paid for.
 
+**Card form in the payment step** (`card`). The card is entered before the review step and
+charged when the order is placed:
+
+1. In the payment step, `js/flow/flowCard.js` gets a payment session made from the basket
+   (`CKOFlow-CardSession`) and mounts Flow without its pay button.
+2. *Next: Place Order* checks the card form. It stays on the page, hidden, in the review step.
+3. *Place Order* creates the order, then submits the form. `CKOFlow-Submit` pays the session
+   with the order's number, total, addresses, items and return URLs. 3D Secure opens over the
+   checkout page.
+
+What is different in this mode:
+
+- **Cards only.** Apple Pay and Google Pay need their own button, so they are not offered,
+  nor are the other methods; `ckoFlowPaymentMethods` does not apply. Shoppers who need them
+  need the `inline` or `page` mode.
+- **A declined card** fails the order, restores the basket and returns to the payment step,
+  where the card is entered again.
+- **Reloading the page** clears the card. On the review step, or when the card form could not
+  be loaded, placing the order shows Flow below the payment summary, as in the `inline` mode.
+- **Level 2 data** (`processing.*`) is not sent: Checkout.com does not accept it when a
+  session is submitted, and the order does not exist when it is created. Items keep theirs.
+
 ---
 
 ## Files
@@ -83,15 +105,17 @@ an order can always still be paid for.
 | `cartridge/scripts/services/flowSessions.js` | `POST /payment-sessions` service wrapper (sandbox + live) |
 | `cartridge/scripts/helpers/flowHelper.js` | Builds the payment session, reads payments back, voids |
 | `cartridge/scripts/helpers/flowPaymentHelper.js` | Turns a confirmed payment into a placed order |
+| `cartridge/models/totals.js` | Names the surcharge next to the shipping cost in the order totals |
 | `cartridge/scripts/helpers/phoneHelper.js` | Phones as `{ country_code, number }` for Checkout.com requests |
 | `cartridge/scripts/hooks/payment/processor/CHECKOUTCOM_FLOW.js` | `Handle` / `Authorize` |
 | `cartridge/scripts/hooks/payment/processor/CHECKOUTCOM_FLOW_form_processor.js` | `processForm` |
-| `cartridge/controllers/CKOFlow.js` | `Session`, `Show`, `Complete`, `HandleReturn`, `HandleFail` |
+| `cartridge/controllers/CKOFlow.js` | `Session`, `Show`, `CardSession`, `SurchargeNotice`, `Submit`, `Complete`, `HandleReturn`, `HandleFail` |
 | `cartridge/templates/default/checkout/flow/flowPayment.isml` | The standalone Flow page (fallback) |
 | `cartridge/templates/default/checkout/billing/paymentOptions/tabs/flowTab.isml` | Billing step tab |
 | `cartridge/templates/default/checkout/billing/paymentOptions/contents/flowContent.isml` | Billing step tab content |
 | `cartridge/client/default/js/flow/flowComponent.js` | Loads the bundle, mounts the component, settles the order |
 | `cartridge/client/default/js/flow/flowInline.js` | Mounts Flow inline in the place order step |
+| `cartridge/client/default/js/flow/flowCard.js` | Card form in the payment step, submitted when the order is placed |
 | `cartridge/client/default/js/flow.js` | Boots the component on the standalone Flow page |
 | `cartridge/static/default/css/flow.css` | Flow page, inline panel and tab styles |
 
@@ -175,7 +199,9 @@ an order can always still be paid for.
    | `ckoFlowCapture` | boolean | `true` | Auto capture. The cartridge-wide `ckoAutoCaptureTime` also applies. |
    | `ckoFlowPaymentMethods` | string | empty | Optional comma separated allow-list, e.g. `card,googlepay,klarna`. Empty means "everything enabled on the account". |
    | `ckoFlowAppearance` | text | empty | Optional JSON for the Flow `appearance` option, e.g. `{"colorAction":"#000000"}`. Invalid JSON is logged and ignored. |
-   | `ckoFlowDisplayMode` | enum | `inline` | `inline` shows Flow in the checkout place order step, below the payment summary; `page` redirects to the separate Flow page. |
+   | `ckoFlowDisplayMode` | enum | `inline` | `inline` shows Flow in the checkout place order step, below the payment summary; `page` redirects to the separate Flow page; `card` shows a card form in the payment step (cards only). |
+   | `ckoFlowSurchargeEnabled` | boolean | `false` | *Enable Surcharge*: surcharge commercial cards (see [Commercial card surcharge](#commercial-card-surcharge)). |
+   | `ckoFlowSurchargeAmount` | string | empty | *Surcharge Amount*: a percentage of the order total, e.g. `2.8` is 2.8%. |
 
    Flow reuses the existing cartridge configuration for everything else: `ckoMode`,
    the ABC/NAS keys, `ckoProcessingChannelId`, `ckoBusinessName`, the billing descriptor,
@@ -208,6 +234,40 @@ an order can always still be paid for.
    can fail with *ORMOptimisticLockingException*. The handler applies it once more,
    reading the order again; if it still conflicts it answers 500, and Checkout.com
    delivers it again later.
+
+---
+
+## Commercial card surcharge
+
+With *Enable Surcharge* on, paying with a card whose `card_category` is `COMMERCIAL` adds
+the *Surcharge Amount*, a percentage of the order total (shipping and tax included), to
+the amount charged: with `2.8`, an order of £100.00 is charged £102.80. `processing.surcharge_amount` is not used
+(Checkout.com supports it for US merchants only): the whole payment amount is updated.
+
+1. `onCardBinChanged` gives the category of the card entered. For a commercial card the
+   shopper sees the surcharge and the new total above the payment form, before paying.
+2. On Pay, the Flow `handleSubmit` callback posts to `CKOFlow-Submit`. The server adds the
+   surcharge to the order, or removes it when the shopper retries with another card, and
+   calls `POST /payment-sessions/{id}/submit` with the new order total as `amount`.
+3. The payment is verified against the order total, as without a surcharge.
+
+The surcharge is always calculated on the server. With the setting off, Flow submits the
+payment itself, except in the `card` display mode, which always uses `CKOFlow-Submit`. In
+that mode the surcharge is shown in the payment and review steps: in a notice above the
+button, and in the order summary as its own line, with the total including it.
+
+- **On the order** the surcharge is a shipping line item, `CKO_CARD_SURCHARGE`, with no tax.
+  The order total is the amount charged, so captures, refunds and exports include it. Check
+  that your order management system accepts a second shipping line item. Order pages and
+  emails show it next to the shipping cost, e.g. "£5.00 + £2.80 commercial card surcharge";
+  templates can also use `order.totals.surcharge`.
+- **Wallets** (Apple Pay, Google Pay) are not surcharged, even with a commercial card: Flow
+  does not report its category before the payment, and the wallet has already shown the total.
+- **The category comes from the browser.** After the payment it is compared with the one
+  Checkout.com reports; when they disagree, the order is kept and gets a note.
+- **Invalid percentage** (`2,8`, `2.8%`, `0`, over 100): Business Manager refuses to save it.
+  An empty value can be saved; with *Enable Surcharge* on, no surcharge is applied and an
+  error is logged.
 
 ---
 

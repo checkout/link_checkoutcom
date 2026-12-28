@@ -2,9 +2,12 @@
 
 /* API Includes */
 var Logger = require('dw/system/Logger');
+var Money = require('dw/value/Money');
 var Resource = require('dw/web/Resource');
 var Site = require('dw/system/Site');
+var StringUtils = require('dw/util/StringUtils');
 var TaxMgr = require('dw/order/TaxMgr');
+var Transaction = require('dw/system/Transaction');
 var URLUtils = require('dw/web/URLUtils');
 
 /* Utility */
@@ -44,12 +47,28 @@ var flowHelper = {
      * @returns {boolean} True when Flow is displayed inline
      */
     isInlineDisplay: function() {
+        return this.getDisplayMode() !== flowConfig.DISPLAY_MODE_PAGE;
+    },
+
+    /**
+     * Check whether the card is entered in the payment step and paid when the
+     * order is placed. Inline is then the fallback, after the order is placed.
+     * @returns {boolean} True for the card form in the payment step
+     */
+    isCardDisplay: function() {
+        return this.isEnabled() && this.getDisplayMode() === flowConfig.DISPLAY_MODE_CARD;
+    },
+
+    /**
+     * @returns {string} The Flow Display Mode, inline when it is not set
+     */
+    getDisplayMode: function() {
         var mode = ckoHelper.getValue(flowConfig.CKO_FLOW_DISPLAY_MODE);
 
         // Enum preferences come back as dw.value.EnumValue, so compare its value
         var value = mode && mode.value !== undefined ? mode.value : mode;
 
-        return String(value || flowConfig.DISPLAY_MODE_INLINE) !== flowConfig.DISPLAY_MODE_PAGE;
+        return String(value || flowConfig.DISPLAY_MODE_INLINE);
     },
 
     /**
@@ -150,9 +169,11 @@ var flowHelper = {
      * tax) and unit_of_measure from the product's sales unit. The item amounts
      * are unchanged, so the items still add up to the session amount.
      * @param {dw.order.Order} order The order instance
+     * @param {boolean} [withSurcharge] Add the order's commercial card surcharge as an item
      * @returns {Array} The list of items
      */
-    getItems: function(order) {
+    getItems: function(order, withSurcharge) {
+        var surcharge = this.getAppliedSurcharge(order);
         var currency = order.getCurrencyCode();
         var items = [];
         var iterator = order.getProductLineItems().iterator();
@@ -191,11 +212,9 @@ var flowHelper = {
 
         // Shipping is a separate item so the items add up to the session amount
         var shippingTotal = order.getAdjustedShippingTotalPrice();
-        if (shippingTotal && shippingTotal.available && shippingTotal.getValue() > 0) {
-            var shippingAmount = parseInt(
-                ckoHelper.getFormattedPrice(shippingTotal.getValue().toFixed(2), currency),
-                10
-            );
+        var shippingValue = shippingTotal && shippingTotal.available ? shippingTotal.getValue() - surcharge : 0;
+        if (shippingValue >= 0.01) {
+            var shippingAmount = parseInt(ckoHelper.getFormattedPrice(shippingValue.toFixed(2), currency), 10);
 
             items.push({
                 name: Resource.msg('cko.flow.item.shipping', 'cko', null),
@@ -224,6 +243,18 @@ var flowHelper = {
                 total_amount: taxAmount,
                 reference: 'tax',
                 type: 'tax',
+            });
+        }
+
+        if (withSurcharge && surcharge > 0) {
+            var surchargeAmount = parseInt(ckoHelper.getFormattedPrice(surcharge.toFixed(2), currency), 10);
+
+            items.push({
+                name: Resource.msg('cko.flow.surcharge.label', 'cko', null),
+                quantity: 1,
+                unit_price: surchargeAmount,
+                total_amount: surchargeAmount,
+                reference: 'surcharge',
             });
         }
 
@@ -267,10 +298,208 @@ var flowHelper = {
         }
 
         if (shipping !== null) {
-            processing.shipping_amount = shipping;
+            processing.shipping_amount = shipping - this.getSurchargeMinor(order);
         }
 
         return Object.keys(processing).length > 0 ? processing : null;
+    },
+
+    /**
+     * The commercial card surcharge set in Business Manager, as a percentage of
+     * the order total: "2.8" is 2.8%.
+     *
+     * The surcharge is a line of the order itself (a shipping line item of its
+     * own, without tax), so the order total is always the amount charged: the
+     * payment checks, webhooks, captures, refunds and exports follow from it.
+     * @returns {number} The percentage, 0 when it is off or not valid
+     */
+    getSurchargePercentage: function() {
+        if (ckoHelper.getValue(flowConfig.CKO_FLOW_SURCHARGE_ENABLED) !== true) {
+            return 0;
+        }
+
+        var configured = String(ckoHelper.getValue(flowConfig.CKO_FLOW_SURCHARGE_AMOUNT) || '').trim();
+        // Business Manager refuses other values too (the regex of the preference),
+        // but not an empty one, nor values set before that rule was imported
+        var percentage = /^\d{1,3}(\.\d{1,2})?$/.test(configured) ? Number(configured) : 0;
+
+        if (percentage <= 0 || percentage > 100) {
+            Logger.getLogger('checkoutcom').error(
+                'Flow surcharge is enabled but its percentage "{0}" is not valid (for example 2.8): no surcharge is applied.',
+                configured
+            );
+
+            return 0;
+        }
+
+        return percentage;
+    },
+
+    /**
+     * @param {dw.order.Order} order The order
+     * @returns {number} The surcharge for a commercial card: the percentage of the
+     *     order total without surcharge, rounded to the currency's minor unit
+     */
+    calculateSurcharge: function(order) {
+        var total = order.getTotalGrossPrice().getValue() - this.getAppliedSurcharge(order);
+        // Order amounts are sent with at most two decimals (ckoHelper.getAmount)
+        var units = Math.min(ckoHelper.getCkoFormatedValue(order.getCurrencyCode()), 100);
+        // toFixed(6) drops the floating point noise before rounding
+        var minor = Math.round(Number(((total * units * this.getSurchargePercentage()) / 100).toFixed(6)));
+
+        return minor / units;
+    },
+
+    /**
+     * @param {string} cardCategory The card_category of the card metadata
+     * @returns {boolean} True for a commercial card
+     */
+    isSurchargedCategory: function(cardCategory) {
+        return String(cardCategory || '').toUpperCase() === flowConfig.SURCHARGED_CARD_CATEGORY;
+    },
+
+    /**
+     * @param {dw.order.LineItemCtnr} container An order or basket
+     * @returns {dw.order.ShippingLineItem|null} Its surcharge line, or null
+     */
+    getSurchargeLineItem: function(container) {
+        var shipment = container && container.getDefaultShipment ? container.getDefaultShipment() : null;
+        var lines = shipment && shipment.getShippingLineItems ? shipment.getShippingLineItems().toArray() : [];
+
+        for (var i = 0; i < lines.length; i += 1) {
+            if (lines[i].getID() === flowConfig.SURCHARGE_LINE_ITEM_ID) {
+                return lines[i];
+            }
+        }
+
+        return null;
+    },
+
+    /**
+     * @param {dw.order.LineItemCtnr} container An order or basket
+     * @returns {number} The surcharge it carries, 0 when none
+     */
+    getAppliedSurcharge: function(container) {
+        var lineItem = this.getSurchargeLineItem(container);
+
+        return lineItem ? lineItem.getPriceValue() : 0;
+    },
+
+    /**
+     * Set the order's surcharge for the card about to be charged: added for a
+     * commercial card, removed for any other payment (a retry with another card).
+     * @param {dw.order.Order} order An order still waiting for its payment
+     * @param {number} amount The surcharge, 0 for none
+     */
+    applySurcharge: function(order, amount) {
+        var self = this;
+
+        if (this.getAppliedSurcharge(order) === amount) {
+            return;
+        }
+
+        Transaction.wrap(function() {
+            var shipment = order.getDefaultShipment();
+            var lineItem = self.getSurchargeLineItem(order);
+
+            if (amount > 0) {
+                lineItem = lineItem || shipment.createShippingLineItem(flowConfig.SURCHARGE_LINE_ITEM_ID);
+                lineItem.setLineItemText(Resource.msg('cko.flow.surcharge.label', 'cko', null));
+                lineItem.setPriceValue(amount);
+                lineItem.updateTax(0);
+            } else {
+                shipment.removeShippingLineItem(lineItem);
+            }
+
+            order.updateTotals();
+
+            // Captures are recorded with the instrument's amount
+            var instruments = order.getPaymentInstruments(flowConfig.PAYMENT_METHOD_ID).toArray();
+
+            if (instruments.length > 0) {
+                instruments[0].getPaymentTransaction().setAmount(order.getTotalGrossPrice());
+            }
+        });
+    },
+
+    /**
+     * What a commercial card costs, as shown to the shopper before paying.
+     * @param {dw.order.LineItemCtnr} order The order, or the basket in the payment step
+     * @returns {Object|null} The label, and the formatted surcharge, total with it and
+     *     total without it; null when no surcharge is configured
+     */
+    getSurchargeSummary: function(order) {
+        if (this.getSurchargePercentage() === 0) {
+            return null;
+        }
+
+        var currency = order.getCurrencyCode();
+        var amount = this.calculateSurcharge(order);
+        var baseTotal = order.getTotalGrossPrice().getValue() - this.getAppliedSurcharge(order);
+
+        return {
+            label: Resource.msg('cko.flow.surcharge.label', 'cko', null),
+            amount: StringUtils.formatMoney(new Money(amount, currency)),
+            total: StringUtils.formatMoney(new Money(baseTotal + amount, currency)),
+            baseTotal: StringUtils.formatMoney(new Money(baseTotal, currency)),
+        };
+    },
+
+    /**
+     * The message shown as soon as the shopper enters a commercial card.
+     * @param {dw.order.LineItemCtnr} order The order, or the basket in the payment step
+     * @returns {string} The message, empty when no surcharge is configured
+     */
+    getSurchargeNotice: function(order) {
+        var summary = this.getSurchargeSummary(order);
+
+        return summary ? Resource.msgf('cko.flow.surcharge.notice', 'cko', null, summary.amount, summary.total) : '';
+    },
+
+    /**
+     * Note on the order a surcharge that does not agree with the card Checkout.com
+     * charged. The category used before the payment comes from the browser; the one
+     * of the payment is authoritative. The order is kept: the merchant decides.
+     * @param {dw.order.Order} order The placed order
+     * @param {Object} payment The payment read back from Checkout.com
+     */
+    noteSurchargeMismatch: function(order, payment) {
+        var source = payment && payment.source ? payment.source : {};
+        var applied = this.getAppliedSurcharge(order);
+
+        // Wallets never carry the surcharge: their category is not known before they pay
+        if (!source.card_category || source.card_wallet_type || (applied === 0 && this.getSurchargePercentage() === 0)) {
+            return;
+        }
+
+        if (this.isSurchargedCategory(source.card_category) === applied > 0) {
+            return;
+        }
+
+        var message = 'Payment ' + payment.id + ' was made with a ' + source.card_category + ' card '
+            + (applied > 0 ? 'and carries the commercial card surcharge.' : 'without the commercial card surcharge.');
+
+        Logger.getLogger('checkoutcom').warn('Flow order {0}: {1}', order.getOrderNo(), message);
+
+        try {
+            Transaction.wrap(function() {
+                order.addNote('Checkout.com surcharge', message);
+            });
+        } catch (e) {
+            Logger.getLogger('checkoutcom').warn('Flow order {0}: note not added: {1}', order.getOrderNo(), e.message);
+        }
+    },
+
+    /**
+     * @param {dw.order.Order} order The order instance
+     * @returns {number} The surcharge the order carries, in minor units
+     */
+    getSurchargeMinor: function(order) {
+        var surcharge = this.getAppliedSurcharge(order);
+
+        return surcharge > 0
+            ? parseInt(ckoHelper.getFormattedPrice(surcharge.toFixed(2), order.getCurrencyCode()), 10)
+            : 0;
     },
 
     /**
@@ -342,7 +571,9 @@ var flowHelper = {
         }
 
         var requestData = {
-            amount: parseInt(ckoHelper.getAmount(order), 10),
+            // Without the surcharge of an earlier attempt: it depends on the card
+            // and is added when that card is submitted (submitPaymentSession)
+            amount: parseInt(ckoHelper.getAmount(order), 10) - this.getSurchargeMinor(order),
             currency: order.getCurrencyCode(),
             reference: order.getOrderNo(),
             display_name: ckoHelper.getValue(constants.CKO_BUSINESS_NAME) || ckoHelper.getSiteName(),
@@ -407,13 +638,69 @@ var flowHelper = {
     },
 
     /**
+     * Build the POST /payment-sessions request body of the card form in the
+     * payment step. There is no order yet: the amount, reference, return URLs,
+     * customer, addresses and items are the basket's or placeholders here, and
+     * the order's when the payment is submitted (submitPaymentSession).
+     * @param {dw.order.Basket} basket The shopper's basket
+     * @returns {Object|null} The request data, or null when the basket cannot be paid for yet
+     */
+    getCardSessionRequest: function(basket) {
+        var shipment = basket.getDefaultShipment();
+        var address = basket.getBillingAddress() || (shipment ? shipment.getShippingAddress() : null);
+        var total = basket.getTotalGrossPrice();
+
+        if (!address || !address.getCountryCode() || !address.getCountryCode().value
+            || !total || !total.available || total.getValue() <= 0) {
+            return null;
+        }
+
+        return this.pruneEmpty({
+            amount: parseInt(ckoHelper.getAmount(basket), 10),
+            currency: basket.getCurrencyCode(),
+            reference: basket.getUUID(),
+            display_name: ckoHelper.getValue(constants.CKO_BUSINESS_NAME) || ckoHelper.getSiteName(),
+            locale: this.getLocale(),
+            payment_type: 'Regular',
+            capture: this.isCaptureEnabled(),
+            billing: { address: { country: address.getCountryCode().value } },
+            metadata: ckoHelper.getMetadata({}, flowConfig.PAYMENT_PROCESSOR_ID),
+            risk: { enabled: ckoHelper.getValue(constants.CKO_ENABLE_RISK_FLAG) === true },
+            '3ds': ckoHelper.get3Ds(),
+            processing_channel_id: ckoHelper.getValue(constants.CKO_PROCESSING_CHANNEL_ID),
+            // Wallets need their own button, and other methods leave the page
+            enabled_payment_methods: ['card'],
+            success_url: ckoHelper.getReturnUrl('CKOFlow-HandleReturn', basket.getUUID()),
+            failure_url: ckoHelper.getReturnUrl('CKOFlow-HandleFail', basket.getUUID()),
+        });
+    },
+
+    /**
+     * Create the payment session of the card form in the payment step.
+     * @param {dw.order.Basket} basket The shopper's basket
+     * @returns {Object} An object holding either the session or an error flag
+     */
+    createCardSession: function(basket) {
+        var requestData = this.getCardSessionRequest(basket);
+
+        return requestData ? this.sendSessionRequest(requestData) : { error: true, session: null };
+    },
+
+    /**
      * Create a payment session for an order.
      * @param {dw.order.Order} order The order instance
      * @returns {Object} An object holding either the session or an error flag
      */
     createPaymentSession: function(order) {
-        var requestData = this.getSessionRequest(order);
+        return this.sendSessionRequest(this.getSessionRequest(order));
+    },
 
+    /**
+     * Send a POST /payment-sessions request.
+     * @param {Object} requestData The request data
+     * @returns {Object} An object holding either the session or an error flag
+     */
+    sendSessionRequest: function(requestData) {
         ckoHelper.log(
             flowConfig.PAYMENT_PROCESSOR_ID + ' ' + Resource.msg('cko.request.data', 'cko', null),
             requestData
@@ -426,8 +713,8 @@ var flowHelper = {
 
         if (response.status !== 'OK' || !response.object || !response.object.id) {
             Logger.getLogger('checkoutcom').error(
-                'Flow payment session could not be created for order {0}: {1}',
-                order.getOrderNo(),
+                'Flow payment session could not be created for {0}: {1}',
+                requestData.reference,
                 response.errorMessage || response.msg || 'unknown error'
             );
 
@@ -440,6 +727,76 @@ var flowHelper = {
         );
 
         return { error: false, session: response.object };
+    },
+
+    /**
+     * Pay a payment session for the order total, with the surcharge when the
+     * card is commercial (POST /payment-sessions/{id}/submit). The order is
+     * updated first, so whatever happens to the response the order total is the
+     * amount that was charged.
+     * @param {dw.order.Order} order The order instance
+     * @param {string} sessionId The payment session id
+     * @param {string} sessionData The session_data of the Flow handleSubmit callback
+     * @param {string} cardCategory The card_category of the submitted card, empty for other methods
+     * @param {boolean} [isCardForm] The session was created from the basket, for the card
+     *     form in the payment step: everything the order fixes is sent now
+     * @returns {Object} An object holding either the submit response, unmodified, or an error flag
+     *     (unverified when the payment may have gone through)
+     */
+    submitPaymentSession: function(order, sessionId, sessionData, cardCategory, isCardForm) {
+        this.applySurcharge(order, this.isSurchargedCategory(cardCategory) ? this.calculateSurcharge(order) : 0);
+
+        var requestData = {};
+
+        if (isCardForm) {
+            var orderData = this.getSessionRequest(order);
+
+            // The fields /submit accepts; the Level 2 data (processing) is not one of them
+            ['customer', 'billing', 'shipping', 'billing_descriptor', 'capture', 'capture_on',
+                'metadata', '3ds', 'success_url', 'failure_url'].forEach(function(field) {
+                requestData[field] = orderData[field];
+            });
+        }
+
+        requestData.session_data = sessionData;
+        requestData.amount = parseInt(ckoHelper.getAmount(order), 10);
+        requestData.reference = order.getOrderNo();
+        requestData.items = this.getItems(order, true);
+        requestData = this.pruneEmpty(requestData);
+
+        ckoHelper.log(
+            flowConfig.PAYMENT_PROCESSOR_ID + ' ' + Resource.msg('cko.request.data', 'cko', null),
+            requestData
+        );
+
+        var mode = ckoHelper.getValue(constants.CKO_MODE) === 'live' ? 'live' : 'sandbox';
+        var response = flowSessions[mode](
+            flowConfig.SESSION_SERVICE_PREFIX + mode + '.service',
+            '/' + encodeURIComponent(sessionId) + '/submit'
+        ).call(requestData);
+
+        if (response.status !== 'OK' || !response.object) {
+            Logger.getLogger('checkoutcom').error(
+                'Flow payment session could not be submitted for order {0}: {1}',
+                order.getOrderNo(),
+                response.errorMessage || response.msg || 'unknown error'
+            );
+
+            // Refused (4xx) or never sent: no money moved. Anything else, a
+            // timeout above all, may have been paid: the shopper must not retry
+            var refused = response.error >= 400 && response.error < 500;
+            var notSent = ['RATE_LIMITED', 'CIRCUIT_BROKEN', 'DISABLED', 'CONFIG_PROBLEM']
+                .indexOf(String(response.unavailableReason)) !== -1;
+
+            return { error: true, unverified: !refused && !notSent, payment: null };
+        }
+
+        ckoHelper.log(
+            flowConfig.PAYMENT_PROCESSOR_ID + ' ' + Resource.msg('cko.response.data', 'cko', null),
+            response.object
+        );
+
+        return { error: false, payment: response.object };
     },
 
     /**
@@ -586,6 +943,32 @@ var flowHelper = {
     },
 
     /**
+     * Build the view data of the card form in the payment step. The order and
+     * the cancel link come with the CheckoutServices-PlaceOrder response.
+     * @param {Object} session The payment session returned by the gateway
+     * @returns {Object} The Flow view data
+     */
+    getCardViewData: function(session) {
+        var appearance = this.getAppearance();
+        var hasSurcharge = this.getSurchargePercentage() > 0;
+
+        return {
+            cardForm: true,
+            componentsUrl: flowConfig.COMPONENTS_URL,
+            publicKey: this.getPublicKey(),
+            environment: this.getEnvironment(),
+            locale: this.getLocale(),
+            appearanceJson: appearance ? JSON.stringify(appearance) : '',
+            paymentSessionJson: JSON.stringify(session),
+            orderNo: '',
+            completeUrl: URLUtils.https('CKOFlow-Complete').toString(),
+            submitUrl: URLUtils.https('CKOFlow-Submit').toString(),
+            surchargeUrl: hasSurcharge ? URLUtils.https('CKOFlow-SurchargeNotice').toString() : '',
+            surchargeCategory: flowConfig.SURCHARGED_CARD_CATEGORY,
+        };
+    },
+
+    /**
      * Build the view data the Flow page needs to boot the web components bundle.
      * @param {dw.order.Order} order The order instance
      * @param {Object} session The payment session returned by the gateway
@@ -593,8 +976,13 @@ var flowHelper = {
      */
     getViewData: function(order, session) {
         var appearance = this.getAppearance();
+        var surchargeNotice = this.getSurchargeNotice(order);
 
         return {
+            // Only with a surcharge does the storefront submit through CKOFlow-Submit
+            submitUrl: surchargeNotice ? URLUtils.https('CKOFlow-Submit').toString() : '',
+            surchargeNotice: surchargeNotice,
+            surchargeCategory: flowConfig.SURCHARGED_CARD_CATEGORY,
             componentsUrl: flowConfig.COMPONENTS_URL,
             publicKey: this.getPublicKey(),
             environment: this.getEnvironment(),

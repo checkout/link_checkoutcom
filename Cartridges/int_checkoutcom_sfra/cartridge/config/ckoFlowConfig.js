@@ -18,10 +18,17 @@ var ckoFlowConfig = {
     CKO_FLOW_APPEARANCE: 'ckoFlowAppearance',
     CKO_FLOW_PAYMENT_METHODS: 'ckoFlowPaymentMethods',
     CKO_FLOW_DISPLAY_MODE: 'ckoFlowDisplayMode',
+    CKO_FLOW_SURCHARGE_ENABLED: 'ckoFlowSurchargeEnabled',
+    CKO_FLOW_SURCHARGE_AMOUNT: 'ckoFlowSurchargeAmount',
+
+    /* card_category of the cards that carry the surcharge, and the order line that holds it */
+    SURCHARGED_CARD_CATEGORY: 'COMMERCIAL',
+    SURCHARGE_LINE_ITEM_ID: 'CKO_CARD_SURCHARGE',
 
     /* Values of the ckoFlowDisplayMode preference */
     DISPLAY_MODE_INLINE: 'inline',
     DISPLAY_MODE_PAGE: 'page',
+    DISPLAY_MODE_CARD: 'card',
 
     /* Checkout Web Components (Flow) ES module bundle */
     COMPONENTS_URL: 'https://checkout-web-components.checkout.com/index.js',

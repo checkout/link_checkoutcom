@@ -11,15 +11,17 @@ var constants = require('*/cartridge/config/constants');
  * Checkout.com Flow payment session service wrapper.
  *
  * Wraps POST /payment-sessions, the call that returns the payment session the
- * Checkout Web Components (Flow) bundle is initialised with on the storefront.
+ * Checkout Web Components (Flow) bundle is initialised with on the storefront,
+ * and POST /payment-sessions/{id}/submit, which pays it.
  */
 var wrapper = {
     /**
      * Initialize the HTTP service for the Checkout.com sandbox payment sessions.
      * @param {string} serviceId Service Id
+     * @param {string} [path] Path below /payment-sessions, for example /ps_123/submit
      * @returns {Object} The service instance
      */
-    sandbox: function(serviceId) {
+    sandbox: function(serviceId, path) {
         return LocalServiceRegistry.createService(serviceId, {
             createRequest: function(svc, args) {
                 var serviceUrl = svc.configuration.credential.URL;
@@ -32,7 +34,7 @@ var wrapper = {
                 }
 
                 // Prepare the http service
-                svc.setURL(serviceUrl);
+                svc.setURL(serviceUrl + (path || ''));
                 svc.setRequestMethod('POST');
                 svc.addHeader('Authorization', util.getAccountKeys().secretKey);
                 svc.addHeader('User-Agent', util.getCartridgeMeta());
@@ -58,9 +60,10 @@ var wrapper = {
     /**
      * Initialize the HTTP service for the Checkout.com live payment sessions.
      * @param {string} serviceId Service Id
+     * @param {string} [path] Path below /payment-sessions, for example /ps_123/submit
      * @returns {Object} The service instance
      */
-    live: function(serviceId) {
+    live: function(serviceId, path) {
         return LocalServiceRegistry.createService(serviceId, {
             createRequest: function(svc, args) {
                 var serviceUrl = svc.configuration.credential.URL;
@@ -73,7 +76,7 @@ var wrapper = {
                 }
 
                 // Prepare the http service
-                svc.setURL(serviceUrl);
+                svc.setURL(serviceUrl + (path || ''));
                 svc.setRequestMethod('POST');
                 svc.addHeader('Authorization', util.getAccountKeys().secretKey);
                 svc.addHeader('User-Agent', util.getCartridgeMeta());
