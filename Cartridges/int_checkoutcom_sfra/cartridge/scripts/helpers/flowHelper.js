@@ -673,6 +673,10 @@ var flowHelper = {
         var shipment = basket.getDefaultShipment();
         var address = basket.getBillingAddress() || (shipment ? shipment.getShippingAddress() : null);
         var total = basket.getTotalGrossPrice();
+        // Both come from the steps before the payment. Flow needs the email to
+        // offer Remember Me, and uses the phone when there is one
+        var phone = phoneHelper.fromAddress(basket.getBillingAddress())
+            || phoneHelper.fromAddress(shipment ? shipment.getShippingAddress() : null);
 
         if (!address || !address.getCountryCode() || !address.getCountryCode().value
             || !total || !total.available || total.getValue() <= 0) {
@@ -687,6 +691,7 @@ var flowHelper = {
             locale: this.getLocale(),
             payment_type: 'Regular',
             capture: this.isCaptureEnabled(),
+            customer: { email: basket.customerEmail, phone: phone },
             billing: { address: { country: address.getCountryCode().value } },
             metadata: ckoHelper.getMetadata({}, flowConfig.PAYMENT_PROCESSOR_ID),
             risk: { enabled: ckoHelper.getValue(constants.CKO_ENABLE_RISK_FLAG) === true },

@@ -11,6 +11,7 @@ var proxyquire = require('proxyquire').noCallThru().noPreserveCache();
 
 var SFRA = '../../Cartridges/int_checkoutcom_sfra/cartridge';
 var flowConfig = require(SFRA + '/config/ckoFlowConfig');
+var phoneHelper = require(SFRA + '/scripts/helpers/phoneHelper');
 
 var logger = { info: function() {}, warn: function() {}, error: function() {} };
 
@@ -117,7 +118,7 @@ function load(prefs, serviceResponse) {
         '*/cartridge/config/constants': {},
         '*/cartridge/config/ckoFlowConfig': flowConfig,
         '*/cartridge/scripts/services/flowSessions': { sandbox: sandbox },
-        '*/cartridge/scripts/helpers/phoneHelper': {},
+        '*/cartridge/scripts/helpers/phoneHelper': phoneHelper,
     });
 
     return { flow: flow, call: call, service: sandbox };
@@ -355,7 +356,12 @@ describe('Flow card form in the payment step: server', function() {
         return basket;
     }
 
-    var address = function(country) { return { getCountryCode: function() { return { value: country }; } }; };
+    var address = function(country, phone) {
+        return {
+            getCountryCode: function() { return { value: country, getValue: function() { return country; } }; },
+            getPhone: function() { return phone; },
+        };
+    };
 
     it('is on only for its own display mode, and falls back to inline', function() {
         assert.isTrue(loadCard({ value: 'card' }).flow.isCardDisplay());
@@ -378,6 +384,39 @@ describe('Flow card form in the payment step: server', function() {
         assert.equal(request.billing.address.country, 'GB');
         assert.deepEqual(request.enabled_payment_methods, ['card']);
         assert.isFalse(request.risk.enabled);
+    });
+
+    it('sends the shopper\'s email and phone, which Remember Me needs', function() {
+        var env = loadCard('card');
+        var basket = makeBasket(address('GB', '020 7946 0000'), address('FR', '01 23 45 67 89'));
+
+        basket.customerEmail = 'shopper@example.com';
+        env.flow.createCardSession(basket);
+
+        assert.deepEqual(env.call.firstCall.args[0].customer, {
+            email: 'shopper@example.com',
+            phone: { country_code: '+44', number: '2079460000' },
+        });
+    });
+
+    it('sends the shipping phone when the billing address has none', function() {
+        var env = loadCard('card');
+        var basket = makeBasket(address('GB', null), address('FR', '01 23 45 67 89'));
+
+        basket.customerEmail = 'shopper@example.com';
+        env.flow.createCardSession(basket);
+
+        assert.deepEqual(env.call.firstCall.args[0].customer.phone, { country_code: '+33', number: '123456789' });
+    });
+
+    it('leaves the customer out when the basket has no email or phone', function() {
+        var env = loadCard('card');
+        var basket = makeBasket(null, address('GB'));
+
+        basket.customerEmail = null;
+        env.flow.createCardSession(basket);
+
+        assert.notProperty(env.call.firstCall.args[0], 'customer');
     });
 
     it('creates no session for a basket without an address', function() {

@@ -86,6 +86,8 @@ What is different in this mode:
 - **Cards only.** Apple Pay and Google Pay need their own button, so they are not offered,
   nor are the other methods; `ckoFlowPaymentMethods` does not apply. Shoppers who need them
   need the `inline` or `page` mode.
+- **Remember Me.** The session carries the shopper's email and phone (the billing phone, or the
+  shipping one), so Flow can offer Remember Me when it is enabled on the Checkout.com account.
 - **A declined card** fails the order, restores the basket and returns to the payment step,
   where the card is entered again.
 - **Reloading the page** clears the card. On the review step, or when the card form could not
