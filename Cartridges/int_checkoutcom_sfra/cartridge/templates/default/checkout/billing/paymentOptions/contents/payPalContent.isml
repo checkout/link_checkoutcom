@@ -8,18 +8,25 @@
 
 <div class="tab-pane paypal-content" id="paypal-content" role="tabpanel">
     <fieldset class="payment-form-fields">
-		<input type="hidden" class="form-control"
-				name="${pdict.forms.billingForm.paymentMethod.htmlName}"
-				value=""
-		>
-        <input type="hidden" name="${pdict.csrf.tokenName}" value="${pdict.csrf.token}"/>
-        <isset name="payPalFields" value="${pdict.forms.billingForm.payPalForm}" scope="page"/>
+        <iscomment>The express buttons show this on pages without the billing form (product page, mini cart)</iscomment>
+        <isif condition="${!empty(pdict.forms) && !empty(pdict.forms.billingForm)}">
+            <input type="hidden" class="form-control"
+                    name="${pdict.forms.billingForm.paymentMethod.htmlName}"
+                    value=""
+            />
+            <isset name="payPalFields" value="${pdict.forms.billingForm.payPalForm}" scope="page"/>
+        <iselse/>
+            <isset name="payPalFields" value="${null}" scope="page"/>
+        </isif>
+        <isif condition="${!empty(pdict.csrf)}">
+            <input type="hidden" name="${pdict.csrf.tokenName}" value="${pdict.csrf.token}"/>
+        </isif>
 
         <isinclude template="checkout/billing/forms/payPalForm" />
     </fieldset>
-    <isif condition="${cart}">
+    <isif condition="${typeof cart !== 'undefined' && cart}">
         <div id="paypal-button-container-cart" class="paypal-dynamic-button-block" data-paypal-button-config="${paypalConfig}"></div>
-    <iselseif condition="${minicart}" />
+    <iselseif condition="${typeof minicart !== 'undefined' && minicart}" />
         <div id="paypal-button-container-minicart" class="paypal-dynamic-button-block" data-paypal-button-config="${paypalConfig}"></div>
     <iselse/>
         <div id="paypal-button-container" class="paypal-checkout-button paypal-dynamic-button-block js_paypal_button_on_billing_form" data-paypal-button-config="${paypalConfig}"></div>

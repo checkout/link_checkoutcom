@@ -2,6 +2,7 @@
 
 /* API Includes */
 var Site = require('dw/system/Site');
+var Logger = require('dw/system/Logger').getLogger('checkoutcom');
 
 /* Checkout helpers */
 var COHelpers = require('*/cartridge/scripts/checkout/checkoutHelpers');
@@ -36,8 +37,8 @@ var expressCheckoutHelper = {
     },
 
     /**
-     * The checks made before the basket is turned into an order: the session's
-     * fraud block, the express switch, and the product and order validations.
+     * The checks that need no address: the session's fraud block, the express
+     * switch and the products. The order validation comes later (isBasketValid).
      * @param {Object} req The request
      * @param {dw.order.Basket} basket The current basket
      * @param {string} paymentMethodId The express payment method
@@ -50,10 +51,17 @@ var expressCheckoutHelper = {
 
         var validationHelpers = require('*/cartridge/scripts/helpers/basketValidationHelpers');
 
-        if (validationHelpers.validateProducts(basket).error) {
-            return false;
-        }
+        return !validationHelpers.validateProducts(basket).error;
+    },
 
+    /**
+     * The order validation of PlaceOrder. It refuses a basket without a shipping
+     * address, and an express basket has none until the wallet's is copied to it:
+     * call it after that.
+     * @param {dw.order.Basket} basket The current basket, with its shipping address
+     * @returns {boolean} True when the basket is valid
+     */
+    isBasketValid: function(basket) {
         var hooksHelper = require('*/cartridge/scripts/helpers/hooks');
         var validationOrderStatus = hooksHelper('app.validate.order', 'validateOrder', basket, require('*/cartridge/scripts/hooks/validateOrder').validateOrder);
 
@@ -70,14 +78,32 @@ var expressCheckoutHelper = {
      */
     createOrder: function(req, basket) {
         if (COHelpers.calculatePaymentTransaction(basket).error) {
+            Logger.error('Express checkout refused: the payment amount could not be set on the basket.');
+
             return null;
         }
 
         if (COHelpers.validatePayment(req, basket).error) {
+            var instruments = basket.paymentInstruments;
+
+            Logger.error(
+                'Express checkout refused: payment method {0} does not apply (country {1}, amount {2} {3}). Check in Business Manager that it is enabled, and its country, currency, customer group and amount limits.',
+                instruments && instruments.length ? instruments[0].paymentMethod : 'none',
+                basket.billingAddress && basket.billingAddress.countryCode ? basket.billingAddress.countryCode.value : 'unknown',
+                basket.totalGrossPrice.value,
+                basket.currencyCode
+            );
+
             return null;
         }
 
-        return COHelpers.createOrder(basket) || null;
+        var order = COHelpers.createOrder(basket) || null;
+
+        if (!order) {
+            Logger.error('Express checkout refused: Salesforce could not create the order from the basket (stock, shipping method, totals).');
+        }
+
+        return order;
     },
 };
 

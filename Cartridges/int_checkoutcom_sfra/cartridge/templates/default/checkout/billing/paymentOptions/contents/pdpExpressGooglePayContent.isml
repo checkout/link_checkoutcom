@@ -24,6 +24,7 @@
     </fieldset>
 </div>
 
+<input type="hidden" class="ckoTokenUrl" value="${URLUtils.https('CKOMain-Token')}" />
 <input type="hidden" id="ckoGetShippingMethods" value="${URLUtils.https('CKOMain-GetShippingMethods')}" />
 <input type="hidden" id="ckoGooglePayExpressCheckout" value="${URLUtils.https('GooglePay-ExpressCheckout')}" />
 <input type="hidden" id="ckoCreateBasketForPDP" value="${URLUtils.https('CKOMain-CreateBasketForPDP')}" />

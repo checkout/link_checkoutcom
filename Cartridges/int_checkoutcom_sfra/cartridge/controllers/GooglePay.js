@@ -178,6 +178,14 @@ server.post('ExpressCheckout', server.middleware.https, csrfProtection.validateA
 
     COHelpers.recalculateBasket(currentBasket);
 
+    if (!expressCheckoutHelper.isBasketValid(currentBasket)) {
+        res.json({
+            error: true,
+            errorMessage: Resource.msg('error.technical', 'checkout', null),
+        });
+        return next();
+    }
+
     if (!ckoGooglePayData) {
         res.json({
             error: true,

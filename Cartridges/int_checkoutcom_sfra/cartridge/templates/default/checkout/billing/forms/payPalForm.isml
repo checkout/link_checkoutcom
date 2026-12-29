@@ -1,9 +1,12 @@
 <fieldset>
  	<div class="invalid-field-message"></div>
 
-    <input type="hidden" id="ckoPayPalData" <isprint value=${payPalFields.ckoPayPalData.attributes} encoding="htmlsinglequote"/> value="">
+    <isif condition="${!empty(payPalFields)}">
+        <input type="hidden" id="ckoPayPalData" <isprint value=${payPalFields.ckoPayPalData.attributes} encoding="htmlsinglequote"/> value="">
+        <input type="hidden" id="ckoPayPalPaymentContextId" <isprint value=${payPalFields.ckoPayPalPaymentContextId.attributes} encoding="htmlsinglequote"/> value="">
+    </isif>
     <input type="hidden" id="ckoProcessingChannelId" value="${dw.system.Site.getCurrent().getCustomPreferenceValue('ckoProcessingChannelId')}">
-    <input type="hidden" id="ckoPayPalPaymentContextId" <isprint value=${payPalFields.ckoPayPalPaymentContextId.attributes} encoding="htmlsinglequote"/> value="">
+    <input type="hidden" class="ckoTokenUrl" value="${URLUtils.https('CKOMain-Token')}" />
     <input type="hidden" id="payPalCreateOrderUrl" value="${URLUtils.https('PayPal-CreateOrder')}">
     <input type="hidden" id="payPalonApproveUrl" value="${URLUtils.https('PayPal-OnApprove')}">
 </fieldset>

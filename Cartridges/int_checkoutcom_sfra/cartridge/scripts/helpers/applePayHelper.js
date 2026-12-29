@@ -2,6 +2,7 @@
 
 /* API Includes */
 var OrderMgr = require('dw/order/OrderMgr');
+var Logger = require('dw/system/Logger').getLogger('checkoutcom');
 
 /** Utility **/
 var ckoHelper = require('*/cartridge/scripts/helpers/ckoHelper');
@@ -96,6 +97,13 @@ var applePayHelper = {
                 metadata: metadata,
             };
 
+            // Only when it is set: accounts with a single channel do not need it
+            var processingChannelId = ckoHelper.getValue(constants.CKO_PROCESSING_CHANNEL_ID);
+
+            if (processingChannelId) {
+                gatewayRequest.processing_channel_id = processingChannelId;
+            }
+
             if (ckoHelper.getValue(constants.CKO_AUTO_CAPTURE) === true) {
                 gatewayRequest.capture_on = ckoHelper.getCaptureTime();
             }
@@ -108,10 +116,22 @@ var applePayHelper = {
                 'cko.card.charge.' + ckoHelper.getValue(constants.CKO_MODE) + '.service',
                 gatewayRequest
             );
+        } else {
+            Logger.error('Apple Pay payment for order {0} failed: Checkout.com did not accept the wallet token.', orderNumber);
         }
 
         // Process the response
-        return this.handleResponse(gatewayResponse);
+        var result = this.handleResponse(gatewayResponse);
+
+        if (result.error && gatewayRequest) {
+            Logger.error(
+                'Apple Pay payment for order {0} failed: {1}',
+                orderNumber,
+                gatewayResponse && typeof gatewayResponse === 'object' ? [gatewayResponse.status, gatewayResponse.response_code, gatewayResponse.response_summary].join(' ') : 'HTTP ' + gatewayResponse
+            );
+        }
+
+        return result;
     },
 
     /**

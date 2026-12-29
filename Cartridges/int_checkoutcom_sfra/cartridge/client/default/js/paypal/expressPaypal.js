@@ -30,11 +30,34 @@ function showError(message) {
 }
 
 /**
+ * The CSRF token of the shopper's own session. The one in the page can belong to
+ * another session (product pages are cached), and SFRA logs the shopper out for it.
+ * @returns {string} The token
+ */
+function getCsrfToken() {
+    var token = $('input[name="csrf_token"]').val();
+    var url = $('.ckoTokenUrl').first().val();
+    if (url) {
+        $.ajax({
+            type: 'GET',
+            url: url,
+            async: false,
+            cache: false,
+            dataType: 'json',
+            success: function(response) {
+                token = (response && response.token) || token;
+            },
+        });
+    }
+    return token;
+}
+
+/**
  * Create a PayPal Order Context from the basket records.Shipping details are ignored
  * @return {Object} - Payment Context records returned in API.
  */
 function createPayPalOrder() {
-    var csrfToken = $('input[name="csrf_token"]').val();
+    var csrfToken = getCsrfToken();
     var paymentContext;
     $.ajax({
         type: 'POST',
@@ -63,37 +86,37 @@ function createPayPalOrder() {
  * @param {string} paymentContextId - payment Context ID
  */
 function onApprovePayPalOrder(paymentContextId) {
-    var csrfToken = $('input[name="csrf_token"]').val();
+    var csrfToken = getCsrfToken();
     $.spinner().start();
     $.ajax({
         type: 'POST',
         url: $('#ckoPayPalExpressCheckout').val(),
-        dataType: 'text',
+        dataType: 'json',
         data: {
             paymentContextId: paymentContextId,
             csrf_token: csrfToken,
         },
         success: function(response) {
-            if (response.error) {
-                showError(response.message);
-            } else if (response.redirectUrl) {
+            if (response && response.redirectUrl) {
                 location.href = response.redirectUrl;
+            } else if (!response || response.error || !response.continueUrl) {
+                // A form without an address would post to the current page
+                showError(response && (response.message || response.errorMessage));
             } else {
-                var responseObj = JSON.parse(response);
                 var redirect = $('<form>').appendTo(document.body)
                     .attr({
                         method: 'POST',
-                        action: responseObj.continueUrl,
+                        action: response.continueUrl,
                     });
                 $('<input>').appendTo(redirect)
                     .attr({
                         name: 'orderID',
-                        value: responseObj.orderID,
+                        value: response.orderID,
                     });
                 $('<input>').appendTo(redirect)
                     .attr({
                         name: 'orderToken',
-                        value: responseObj.orderToken,
+                        value: response.orderToken,
                     });
                 redirect.submit();
             }
@@ -141,6 +164,7 @@ function renderPayPalButtons() {
 renderPayPalButtons();
 
 module.exports = {
+    getCsrfToken: getCsrfToken,
     createPayPalOrder: createPayPalOrder,
     onApprovePayPalOrder: onApprovePayPalOrder,
     showError: showError,

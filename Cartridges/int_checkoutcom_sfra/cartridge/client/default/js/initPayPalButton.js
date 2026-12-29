@@ -66,6 +66,8 @@ const createPayPalOrder = () => {
         $.ajax({
             url: $('#payPalCreateOrderUrl').val(),
             type: 'POST',
+            // Required by PayPal-CreateOrder: without it SFRA logs the shopper out
+            data: { csrf_token: $('#paypal-content input[name="csrf_token"]').val() },
             success: function(response) {
                 if(response.success) {
                     removeErrorMessages();

@@ -6,21 +6,47 @@ function launchGooglePay() {
 
         var csrfToken = $('input[name="csrf_token"]').val();
 
-        // Create basket for PDP
+        // Product pages are cached: the token in the page can be another session's
+        var tokenUrl = $(".ckoTokenUrl").first().val();
+        if (tokenUrl) {
+            $.ajax({
+                url: tokenUrl,
+                method: "GET",
+                async: false,
+                cache: false,
+                dataType: "json",
+                success: function (e) {
+                    csrfToken = (e && e.token) || csrfToken;
+                }
+            });
+        }
+
+        // Create basket for PDP. Waited for: the shipping methods below are the basket's
+        var basketCreated = false;
         $.ajax({
             url: document.getElementById("ckoCreateBasketForPDP").value,
+            async: false,
             data: {
                 pid: jQuery('[id="ckoProductID"]').val(),
                 csrf_token: csrfToken
             },
             method: "POST",
             success: function (e) {
-                console.log(e);
+                basketCreated = !!e && e.success === true;
             },
             error: function (e) {
                 console.log(e);
             }
         });
+
+        if (!basketCreated) {
+            jQuery(".pdp-googlepay-error").show("fast", function () {
+                setTimeout(function () {
+                    jQuery(".pdp-googlepay-error").hide("fast");
+                }, 7000);
+            });
+            return;
+        }
 
         const apiConfig = {
             apiVersion: 2,
@@ -187,91 +213,53 @@ function launchGooglePay() {
             return transaction;
         }
 
+        // Google shows the result: only once the server has answered
         function onPaymentAuthorized(paymentData) {
             return new Promise(function (resolve) {
 
-                (function (paymentData) {
-
-                    return new Promise(function (resolveInner) {
-
-                        setTimeout(function () {
-
-                            var tokenObj = JSON.parse(
-                                paymentData.paymentMethodData.tokenizationData.token
-                            );
-
-                            var token = {
-                                signature: tokenObj.signature,
-                                protocolVersion: tokenObj.protocolVersion,
-                                signedMessage: tokenObj.signedMessage
-                            };
-
-                            var shippingAddress = paymentData.shippingAddress;
-                            var shippingMethod = paymentData.shippingOptionData;
-
-                            jQuery("#ckoGooglePayData").val(JSON.stringify(token));
-
-                            var payload = {
-                                ckoGooglePayData: JSON.stringify(token),
-                                shippingAddress: JSON.stringify(shippingAddress),
-                                shippingMethod: JSON.stringify(shippingMethod),
-                                email: paymentData.email,
-                                csrf_token: csrfToken
-                            };
-
-                            if (
-                                $('input[name="dwfrm_billing_googlePayForm_ckoGooglePayData"]').val() === ""
-                            ) {
-                                $("#google-pay-content .invalid-field-message")
-                                    .text(window.ckoLang.googlePayDataInvalid);
-                            } else {
-                                $.ajax({
-                                    url: document.getElementById("ckoGooglePayExpressCheckout").value,
-                                    data: payload,
-                                    method: "POST",
-                                    success: function (e) {
-                                        if (e.error) {
-                                            var url = location.href;
-                                            var hasError = new URL(url).searchParams.has("hasError");
-
-                                            sessionStorage.setItem("reloading", "true");
-
-                                            location.href = hasError
-                                                ? location.href
-                                                : location.href + "&hasError=true";
-
-                                        } else if (e.redirectUrl) {
-                                            location.href = e.redirectUrl;
-                                        } else {
-                                            document.getElementsByClassName("page")[0].innerHTML = e;
-                                        }
-                                    },
-                                    error: function (e) {
-                                        console.log(e);
-                                    }
-                                });
-                            }
-
-                            resolveInner({});
-                        }, 3000);
-
-                    });
-
-                })(paymentData)
-                .then(function () {
-                    resolve({ transactionState: "SUCCESS" });
-                })
-                .catch(function () {
+                function refuse(message) {
                     resolve({
                         transactionState: "ERROR",
                         error: {
                             intent: "PAYMENT_AUTHORIZATION",
-                            message: "Insufficient funds",
-                            reason: "PAYMENT_DATA_INVALID"
+                            message: message || $.trim(jQuery(".pdp-googlepay-error .alert").contents().last().text()) || "The payment could not be completed",
+                            reason: "OTHER_ERROR"
                         }
                     });
+                }
+
+                var tokenObj = JSON.parse(paymentData.paymentMethodData.tokenizationData.token);
+                var token = JSON.stringify({
+                    signature: tokenObj.signature,
+                    protocolVersion: tokenObj.protocolVersion,
+                    signedMessage: tokenObj.signedMessage
                 });
 
+                $.ajax({
+                    url: document.getElementById("ckoGooglePayExpressCheckout").value,
+                    data: {
+                        ckoGooglePayData: token,
+                        shippingAddress: JSON.stringify(paymentData.shippingAddress),
+                        shippingMethod: JSON.stringify(paymentData.shippingOptionData),
+                        email: paymentData.email,
+                        csrf_token: csrfToken
+                    },
+                    method: "POST",
+                    success: function (e) {
+                        if (e && e.redirectUrl) {
+                            resolve({ transactionState: e.error ? "ERROR" : "SUCCESS" });
+                            location.href = e.redirectUrl;
+                        } else if (!e || e.error) {
+                            refuse(e && e.errorMessage);
+                        } else {
+                            resolve({ transactionState: "SUCCESS" });
+                            document.getElementsByClassName("page")[0].innerHTML = e;
+                        }
+                    },
+                    error: function () {
+                        refuse();
+                    }
+                });
             });
         }
 

@@ -103,9 +103,26 @@ describe('PayPal payment contexts: the service URL', function() {
     });
 });
 
+// The real amount formats
+var amounts = proxyquire(CARTRIDGE + '/scripts/helpers/ckoHelper', {
+    'dw/system/Transaction': {},
+    'dw/order/OrderMgr': {},
+    'dw/order/BasketMgr': {},
+    'dw/system/Logger': { getLogger: function() { return {}; } },
+    'dw/object/SystemObjectMgr': {},
+    'dw/web/Resource': {},
+    'dw/system/Site': {},
+    'dw/util/Locale': {},
+    '*/cartridge/config/ckoCurrencyConfig': require(CARTRIDGE + '/config/ckoCurrencyConfig'),
+    '*/cartridge/config/constants': constants,
+    '*/cartridge/scripts/helpers/sensitiveDataHelper.js': {},
+});
+
 describe('PayPal controller: a payment context is read back only by the session that created it', function() {
     var routes;
     var calls;
+    var basket = null;
+    var taxPolicy = 1;
     var originalSession;
     var originalEmpty;
 
@@ -126,7 +143,8 @@ describe('PayPal controller: a payment context is read back only by the session 
             server: server,
             'dw/order/BasketMgr': {
                 getCurrentBasket: function() {
-                    return {
+                    return basket || {
+                        getCurrencyCode: function() { return 'GBP'; },
                         totalGrossPrice: { value: 45 },
                         adjustedShippingTotalGrossPrice: { value: 5 },
                         shipments: [{ shippingAddress: { firstName: 'A', address1: '1 St', city: 'London', stateCode: '', postalCode: 'N1', countryCode: { value: 'GB' } } }],
@@ -137,6 +155,8 @@ describe('PayPal controller: a payment context is read back only by the session 
             '*/cartridge/scripts/helpers/ckoHelper': {
                 getValue: function() { return 'sandbox'; },
                 restoreBasket: sinon.spy(),
+                getFormattedPrice: amounts.getFormattedPrice.bind(amounts),
+                getContextItems: amounts.getContextItems.bind(amounts),
                 createContext: function(serviceId, args, method) {
                     calls.push({ args: args, method: method });
 
@@ -147,6 +167,8 @@ describe('PayPal controller: a payment context is read back only by the session 
                     return { status: 'OK', object: { id: args.id, status: 'Created', amount: 4500, currency: 'GBP', customer: { email: 'shopper@example.com' }, payment_request: { shipping: { address: {} } } } };
                 },
             },
+            'dw/system/Logger': { getLogger: function() { return { error: function() {} }; } },
+            'dw/order/TaxMgr': { TAX_POLICY_NET: 1, TAX_POLICY_GROSS: 0, getTaxationPolicy: function() { return taxPolicy; } },
             '*/cartridge/scripts/helpers/orderGuard': {},
             '*/cartridge/scripts/middleware/csrf': { validateAjaxRequest: function() {} },
             '*/cartridge/config/constants': constants,
@@ -185,6 +207,64 @@ describe('PayPal controller: a payment context is read back only by the session 
     afterEach(function() {
         global.session = originalSession;
         global.empty = originalEmpty;
+    });
+
+    it('CreateOrder sends the amounts in the currency\'s own minor units', function() {
+        var send = function(currency, total, shipping, price) {
+            basket = {
+                getCurrencyCode: function() { return currency; },
+                totalGrossPrice: { value: total },
+                adjustedShippingTotalGrossPrice: { value: shipping },
+                shipments: [{ shippingAddress: { countryCode: { value: 'JP' } } }],
+                allProductLineItems: { toArray: function() { return [{ quantity: { value: 2 }, proratedPrice: { value: price }, getTaxRate: function() { return 0; }, productName: 'Shirt' }]; } },
+            };
+            try {
+                run('CreateOrder', { form: {} });
+            } finally {
+                basket = null;
+            }
+            var sent = calls[calls.length - 1].args;
+
+            return [sent.currency, sent.amount, sent.items[0].unit_price, sent.processing.shipping_amount];
+        };
+
+        assert.deepEqual(send('JPY', 1200, 200, 1000), ['JPY', 1200, 500, 200]);
+        assert.deepEqual(send('GBP', 19.99, 5, 14.99), ['GBP', 1999, 749, 501]);
+        assert.deepEqual(send('KWD', 2.5, 0.5, 2), ['KWD', 2500, 1000, 500]);
+    });
+
+    it('CreateOrder: several of one product never make the shipping amount negative', function() {
+        var send = function(policy, quantity, linePrice, rate, shipping, total) {
+            taxPolicy = policy;
+            basket = {
+                getCurrencyCode: function() { return 'GBP'; },
+                totalGrossPrice: { value: total },
+                adjustedShippingTotalGrossPrice: { value: shipping },
+                shipments: [{ shippingAddress: { countryCode: { value: 'GB' } } }],
+                allProductLineItems: { toArray: function() { return [{ quantity: { value: quantity }, proratedPrice: { value: linePrice }, getTaxRate: function() { return rate; }, productName: 'Shirt' }]; } },
+            };
+            try {
+                run('CreateOrder', { form: {} });
+            } finally {
+                basket = null;
+                taxPolicy = 1;
+            }
+            var sent = calls[calls.length - 1].args;
+
+            assert.equal((sent.items[0].unit_price * quantity) + sent.processing.shipping_amount, sent.amount);
+
+            return [sent.items[0].unit_price, sent.processing.shipping_amount];
+        };
+
+        // Prices include tax: it is not added again
+        assert.deepEqual(send(0, 1, 49.99, 0.2, 5.99, 55.98), [4999, 599]);
+        assert.deepEqual(send(0, 2, 99.98, 0.2, 5.99, 105.97), [4999, 599]);
+        // Prices without tax: added
+        assert.deepEqual(send(1, 2, 39.98, 0.05, 0, 41.98), [2099, 0]);
+        // A discount that does not divide by the quantity: was -1
+        assert.deepEqual(send(1, 3, 89.99, 0, 0, 89.99), [2999, 2]);
+        // An order total below the products' own rounded tax
+        assert.deepEqual(send(1, 2, 39.98, 0.05, 0, 41.97), [2098, 1]);
     });
 
     it('CreateOrder binds the new context to the session, as a plain value', function() {
@@ -300,6 +380,7 @@ describe('Card security code: held in the session for the authorization, never s
             'dw/order/PaymentMgr': {},
             'dw/order/PaymentStatusCodes': {},
             'dw/web/Resource': { msg: function(key) { return key; } },
+            'dw/system/Logger': { getLogger: function() { return { error: function() {} }; } },
             'dw/system/Transaction': { wrap: function(fn) { fn(); } },
             'dw/system/Site': {},
             '*/cartridge/scripts/helpers/ckoHelper': {},
@@ -314,5 +395,72 @@ describe('Card security code: held in the session for the authorization, never s
 
         assert.isTrue(result.error);
         assert.isTrue(takeSecurityCode.calledOnce);
+    });
+});
+
+describe('Express payment on the product page: the basket holds the selected quantity', function() {
+    /**
+     * Run CKOMain-CreateBasketForPDP.
+     * @param {Object} form The posted form
+     * @param {Object} cartResult What adding the product answers
+     * @returns {Object} The quantity added, the JSON response and the restore spy
+     */
+    function createBasket(form, cartResult) {
+        var routes = {};
+        var body = null;
+        var add = sinon.stub().returns(cartResult);
+        var restoreBasket = sinon.spy();
+        var route = function(name) { routes[name] = arguments[arguments.length - 1]; };
+
+        proxyquire(CARTRIDGE + '/controllers/CKOMain', {
+            server: { get: route, post: route, use: route, middleware: { https: function() {} }, exports: function() { return {}; } },
+            'dw/order/OrderMgr': {},
+            'dw/order/BasketMgr': {
+                getCurrentBasket: function() { return null; },
+                getCurrentOrNewBasket: function() { return { getBonusDiscountLineItems: function() { return []; } }; },
+            },
+            'dw/web/Resource': { msg: function(key) { return key; } },
+            'dw/system/Transaction': { wrap: function(fn) { return fn(); } },
+            'dw/system/Logger': { getLogger: function() { return {}; } },
+            'dw/util/Locale': {},
+            'dw/web/URLUtils': { url: function() { return ''; } },
+            '*/cartridge/scripts/cart/cartHelpers': {
+                addProductToCart: add,
+                ensureAllShipmentsHaveMethods: function() {},
+                getNewBonusDiscountLineItem: function() { return null; },
+                getReportingUrlAddToCart: function() {},
+            },
+            '*/cartridge/scripts/helpers/basketCalculationHelpers': { calculateTotals: function() {} },
+            '*/cartridge/models/cart': function() {},
+            '*/cartridge/scripts/helpers/eventsHelper': {},
+            '*/cartridge/scripts/middleware/csrf': {},
+            '*/cartridge/scripts/helpers/ckoHelper': { restoreBasket: restoreBasket },
+            '*/cartridge/scripts/helpers/paymentHelper': {},
+            '*/cartridge/scripts/helpers/orderGuard': {},
+            '*/cartridge/config/ckoApmFilterConfig': {},
+            '*/cartridge/config/ckoMadaConfig': {},
+            '*/cartridge/config/constants': constants,
+        });
+        routes.CreateBasketForPDP({ form: form }, { json: function(data) { body = data; } }, function() {});
+
+        return { quantity: add.firstCall.args[2], body: body, restoreBasket: restoreBasket };
+    }
+
+    it('adds the selected quantity, and one when it is missing or not a whole number', function() {
+        [['3', 3], [undefined, 1], ['0', 1], ['-2', 1], ['1.5', 1], ['abc', 1]].forEach(function(pair) {
+            var result = createBasket({ pid: 'p1', quantity: pair[0] }, { error: false, uuid: 'u1' });
+
+            assert.strictEqual(result.quantity, pair[1]);
+            assert.isTrue(result.body.success);
+            assert.isFalse(result.restoreBasket.called);
+        });
+    });
+
+    it('gives the shopper\'s basket back when the quantity is not in stock', function() {
+        var result = createBasket({ pid: 'p1', quantity: '9' }, { error: true, message: 'not enough stock' });
+
+        assert.isTrue(result.body.error);
+        assert.equal(result.body.message, 'not enough stock');
+        assert.isTrue(result.restoreBasket.calledOnce);
     });
 });
