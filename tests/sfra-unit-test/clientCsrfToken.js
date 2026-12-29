@@ -97,6 +97,16 @@ describe('Browser calls to CSRF protected routes', function() {
             assert.deepEqual(button.getButtonStyle('pdp'), { height: 45, color: 'blue' });
             assert.deepEqual(button.getButtonStyle('cart'), { height: 30, shape: 'pill' });
             assert.deepEqual(button.getButtonStyle('minicart'), { height: 45 });
+
+            var warn = console.warn;
+            console.warn = function() {};
+
+            try {
+                withConfig('{ pdp: not JSON');
+                assert.deepEqual(button.getButtonStyle('pdp'), { height: 45 });
+            } finally {
+                console.warn = warn;
+            }
         });
 
         it('send a token of the shopper\'s own session, not the one of the cached page', function() {

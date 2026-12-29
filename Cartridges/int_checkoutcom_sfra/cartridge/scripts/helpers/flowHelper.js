@@ -1075,7 +1075,8 @@ var flowHelper = {
      */
     getCardViewData: function(session) {
         var appearance = this.getAppearance();
-        var hasSurcharge = this.getSurchargePercentage() > 0;
+        var percentage = this.getSurchargePercentage();
+        var hasSurcharge = percentage > 0;
 
         return {
             cardForm: true,
@@ -1090,6 +1091,8 @@ var flowHelper = {
             completeUrl: URLUtils.https('CKOFlow-Complete').toString(),
             submitUrl: URLUtils.https('CKOFlow-Submit').toString(),
             surchargeUrl: hasSurcharge ? URLUtils.https('CKOFlow-SurchargeNotice').toString() : '',
+            // Shown when the amounts cannot be read
+            surchargeFallbackNotice: hasSurcharge ? Resource.msgf('cko.flow.surcharge.notice.percentage', 'cko', null, percentage) : '',
             surchargeCategory: flowConfig.SURCHARGED_CARD_CATEGORY,
         };
     },

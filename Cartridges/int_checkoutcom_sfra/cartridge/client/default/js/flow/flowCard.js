@@ -84,10 +84,26 @@ function hideSurcharge() {
 }
 
 /**
- * Show or hide the surcharge of a commercial card, in the payment and review
- * steps. The amounts are the server's, for the basket as it is now.
+ * Tell the shopper about the surcharge, above the button of the step.
+ * @param {string} text The message, from the server
  */
-function updateSurcharge() {
+function showNotice(text) {
+    var $notice = $('.cko-flow-surcharge');
+
+    if (!$notice.length) {
+        $notice = $('<div>').attr('role', 'status').addClass('alert alert-info cko-flow-surcharge').prependTo('.next-step-button');
+    }
+
+    $notice.text(text).removeClass('d-none');
+}
+
+/**
+ * Show or hide the surcharge of a commercial card, in the payment and review
+ * steps. The amounts are the server's, for the basket as it is now. When they
+ * cannot be read, the shopper is still told of the surcharge, as a percentage.
+ * @param {boolean} [isRetry] The amounts could not be read a moment ago
+ */
+function updateSurcharge(isRetry) {
     if (!commercialCard || !isActive()) {
         hideSurcharge();
 
@@ -103,25 +119,32 @@ function updateSurcharge() {
         method: 'GET',
         dataType: 'json',
         success: function(data) {
-            var $notice = $('.cko-flow-surcharge');
-
             // A later card, tab or basket change has its own answer
             if (request !== surchargeRequest) {
                 return;
             }
 
-            if (!data.notice || !data.summary) {
+            if (!data || !data.notice || !data.summary) {
                 hideSurcharge();
 
                 return;
             }
 
-            if (!$notice.length) {
-                $notice = $('<div>').attr('role', 'status').addClass('alert alert-info cko-flow-surcharge').prependTo('.next-step-button');
+            showNotice(data.notice);
+            showSummary(data.summary);
+        },
+        error: function() {
+            if (request !== surchargeRequest) {
+                return;
             }
 
-            $notice.text(data.notice).removeClass('d-none');
-            showSummary(data.summary);
+            // The amounts shown may be of an earlier basket
+            clearSummary();
+            showNotice(config.surchargeFallbackNotice);
+
+            if (isRetry !== true) {
+                updateSurcharge(true);
+            }
         },
     });
 }
@@ -267,7 +290,9 @@ function init() {
     });
 
     // The total may have changed (shipping method, coupon)
-    $('body').on('checkout:updateCheckoutView', updateSurcharge);
+    $('body').on('checkout:updateCheckoutView', function() {
+        updateSurcharge();
+    });
 
     onStage();
 }

@@ -23,9 +23,7 @@ function getPaypalButtonStyle(button) {
             return  buttonConfig;
         }
     } catch (error) {
-        return {
-            style: defaultStyle
-        };
+        return defaultStyle;
     }
 }
 

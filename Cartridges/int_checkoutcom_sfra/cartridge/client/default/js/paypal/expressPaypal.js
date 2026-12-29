@@ -149,14 +149,24 @@ function createOrder() {
 
 /**
  * The style of an express button: the merchant's Button Style setting, at the height
- * of the other express buttons (expressButtons.css) when it sets none
+ * of the other express buttons (expressButtons.css) when it sets none. A setting that
+ * is not valid JSON is ignored, so the button still shows.
  * @param {string} page - pdp, cart or minicart
  * @returns {Object} The style for PayPal
  */
 function getButtonStyle(page) {
     var config = $('.paypal-dynamic-button-block').attr('data-paypal-button-config');
 
-    return Object.assign({ height: 45 }, config ? JSON.parse(config)[page] : null);
+    var style = null;
+
+    try {
+        style = config ? JSON.parse(config)[page] : null;
+    } catch (e) {
+        // eslint-disable-next-line no-console
+        console.warn('The PayPal Button Style setting is not valid JSON: default style used.');
+    }
+
+    return Object.assign({ height: 45 }, style);
 }
 
 /**
