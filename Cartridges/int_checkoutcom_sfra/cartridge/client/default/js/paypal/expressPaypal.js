@@ -30,11 +30,34 @@ function showError(message) {
 }
 
 /**
+ * The CSRF token of the shopper's own session. The one in the page can belong to
+ * another session (product pages are cached), and SFRA logs the shopper out for it.
+ * @returns {string} The token
+ */
+function getCsrfToken() {
+    var token = $('input[name="csrf_token"]').val();
+    var url = $('.ckoTokenUrl').first().val();
+    if (url) {
+        $.ajax({
+            type: 'GET',
+            url: url,
+            async: false,
+            cache: false,
+            dataType: 'json',
+            success: function(response) {
+                token = (response && response.token) || token;
+            },
+        });
+    }
+    return token;
+}
+
+/**
  * Create a PayPal Order Context from the basket records.Shipping details are ignored
  * @return {Object} - Payment Context records returned in API.
  */
 function createPayPalOrder() {
-    var csrfToken = $('input[name="csrf_token"]').val();
+    var csrfToken = getCsrfToken();
     var paymentContext;
     $.ajax({
         type: 'POST',
@@ -63,37 +86,37 @@ function createPayPalOrder() {
  * @param {string} paymentContextId - payment Context ID
  */
 function onApprovePayPalOrder(paymentContextId) {
-    var csrfToken = $('input[name="csrf_token"]').val();
+    var csrfToken = getCsrfToken();
     $.spinner().start();
     $.ajax({
         type: 'POST',
         url: $('#ckoPayPalExpressCheckout').val(),
-        dataType: 'text',
+        dataType: 'json',
         data: {
             paymentContextId: paymentContextId,
             csrf_token: csrfToken,
         },
         success: function(response) {
-            if (response.error) {
-                showError(response.message);
-            } else if (response.redirectUrl) {
+            if (response && response.redirectUrl) {
                 location.href = response.redirectUrl;
+            } else if (!response || response.error || !response.continueUrl) {
+                // A form without an address would post to the current page
+                showError(response && (response.message || response.errorMessage));
             } else {
-                var responseObj = JSON.parse(response);
                 var redirect = $('<form>').appendTo(document.body)
                     .attr({
                         method: 'POST',
-                        action: responseObj.continueUrl,
+                        action: response.continueUrl,
                     });
                 $('<input>').appendTo(redirect)
                     .attr({
                         name: 'orderID',
-                        value: responseObj.orderID,
+                        value: response.orderID,
                     });
                 $('<input>').appendTo(redirect)
                     .attr({
                         name: 'orderToken',
-                        value: responseObj.orderToken,
+                        value: response.orderToken,
                     });
                 redirect.submit();
             }
@@ -125,6 +148,28 @@ function createOrder() {
 }
 
 /**
+ * The style of an express button: the merchant's Button Style setting, at the height
+ * of the other express buttons (expressButtons.css) when it sets none. A setting that
+ * is not valid JSON is ignored, so the button still shows.
+ * @param {string} page - pdp, cart or minicart
+ * @returns {Object} The style for PayPal
+ */
+function getButtonStyle(page) {
+    var config = $('.paypal-dynamic-button-block').attr('data-paypal-button-config');
+
+    var style = null;
+
+    try {
+        style = config ? JSON.parse(config)[page] : null;
+    } catch (e) {
+        // eslint-disable-next-line no-console
+        console.warn('The PayPal Button Style setting is not valid JSON: default style used.');
+    }
+
+    return Object.assign({ height: 45 }, style);
+}
+
+/**
  * Render PayPal Button on load in cart
  */
 function renderPayPalButtons() {
@@ -133,7 +178,7 @@ function renderPayPalButtons() {
         paypal_sdk.Buttons({
             createOrder: createOrder,
             onApprove: onApprove,
-            style: $('.paypal-dynamic-button-block').attr('data-paypal-button-config') ? JSON.parse($('.paypal-dynamic-button-block').attr('data-paypal-button-config')).cart : '',
+            style: getButtonStyle('cart'),
         }).render('#paypal-button-container-cart');
     }
 }
@@ -141,6 +186,8 @@ function renderPayPalButtons() {
 renderPayPalButtons();
 
 module.exports = {
+    getCsrfToken: getCsrfToken,
+    getButtonStyle: getButtonStyle,
     createPayPalOrder: createPayPalOrder,
     onApprovePayPalOrder: onApprovePayPalOrder,
     showError: showError,

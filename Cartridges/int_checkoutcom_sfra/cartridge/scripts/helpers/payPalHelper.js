@@ -98,7 +98,9 @@ var payPalHelper = {
             return result;
         }
 
-        var found = payment ? [payment.amount, payment.currency, payment.status].join(' ') : 'unreadable';
+        var found = payment
+            ? [payment.amount, payment.currency, payment.status, 'approved=' + payment.approved, 'reference=' + payment.reference].join(' ')
+            : 'unreadable';
 
         Logger.getLogger('checkoutcom').error('PayPal payment {0} does not pay order {1} ({2} {3}): {4}. Released.', result.transactionID, order.orderNo, expected, order.getCurrencyCode(), found);
 
@@ -115,14 +117,16 @@ var payPalHelper = {
     },
 
     /**
-     * Handle the payment response.
+     * Handle the payment response. A PayPal payment is usually accepted as
+     * Pending, with little more than its id: whether it pays the order is told by
+     * the payment read back (checkPaidAmount), not by the fields of this response.
      * @param {Object} gatewayResponse The gateway response data
      * @returns {Object} The payment success or failure
      */
     handleResponse: function(gatewayResponse) {
         // Prepare the result
         var result = {
-            error: !ckoHelper.paymentResponseValidation(gatewayResponse),
+            error: !gatewayResponse || typeof gatewayResponse !== 'object' || !gatewayResponse.id,
             redirectUrl: false,
         };
 

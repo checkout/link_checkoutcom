@@ -4,6 +4,7 @@
 var server = require('server');
 
 /* API Includes */
+var BasketMgr = require('dw/order/BasketMgr');
 var CSRFProtection = require('dw/web/CSRFProtection');
 var Logger = require('dw/system/Logger');
 var Resource = require('dw/web/Resource');
@@ -29,6 +30,10 @@ var flowPaymentHelper = require('*/cartridge/scripts/helpers/flowPaymentHelper')
  *   Show         - renders Flow for the order reserved in the shopper session
  *   Session      - same payment session as Show, as JSON, so the checkout page can
  *                  mount Flow inline in the place order step
+ *   CardSession  - payment session of the card form in the payment step, from the basket
+ *   SurchargeNotice - the commercial card surcharge for the basket, for that card form
+ *   Submit       - pays the session from the server: for that card form, and with the
+ *                  commercial card surcharge when it is enabled
  *   Complete     - AJAX settlement, called from the onPaymentCompleted callback
  *   HandleReturn - success_url, used by the payment methods that redirect offsite
  *   HandleFail   - failure_url, and the shopper facing "cancel" target
@@ -96,13 +101,18 @@ function isShoppersOrder(req, order) {
 /**
  * Build the JSON payload that sends the shopper back to the payment step after a
  * Flow payment could not be settled.
+ * @param {Object} [result] The completeOrder result
  * @returns {Object} The error response payload
  */
-function getPaymentErrorPayload() {
+function getPaymentErrorPayload(result) {
+    var isSurcharge = !!result && result.surchargeMismatch === true;
+
     return {
         error: true,
-        errorMessage: ckoHelper.getPaymentFailureMessage(),
-        redirectUrl: paymentHelper.getPaymentErrorUrl(paymentHelper.PAYMENT_ERRORS.INVALID).toString(),
+        errorMessage: isSurcharge ? Resource.msg('cko.payment.surcharge', 'cko', null) : ckoHelper.getPaymentFailureMessage(),
+        redirectUrl: paymentHelper.getPaymentErrorUrl(isSurcharge
+            ? paymentHelper.PAYMENT_ERRORS.SURCHARGE
+            : paymentHelper.PAYMENT_ERRORS.INVALID).toString(),
     };
 }
 
@@ -160,6 +170,11 @@ function startPaymentSession(orderNo, routeName) {
         flowPaymentHelper.failOrder(order);
 
         return null;
+    }
+
+    if (flowHelper.getSurchargePercentage() === 0) {
+        // Switched off since an earlier attempt: this session is paid without it
+        flowHelper.applySurcharge(order, 0);
     }
 
     var sessionResult = flowHelper.createPaymentSession(order);
@@ -251,6 +266,102 @@ server.post('Session', server.middleware.https, csrfProtection.validateAjaxReque
 });
 
 /**
+ * Creates the payment session of the card form in the payment step, before
+ * there is an order. The card is only charged by Submit, for the order.
+ */
+server.post('CardSession', server.middleware.https, csrfProtection.validateAjaxRequest, function(req, res, next) {
+    var basket = BasketMgr.getCurrentBasket();
+    var created = basket && flowHelper.isCardDisplay()
+        ? flowHelper.createCardSession(basket)
+        : { error: true };
+
+    if (created.error) {
+        res.json({ error: true });
+
+        return next();
+    }
+
+    // eslint-disable-next-line no-undef
+    session.privacy.ckoFlowCardSessionId = created.session.id;
+
+    var viewData = flowHelper.getCardViewData(created.session);
+
+    viewData.csrfName = CSRFProtection.getTokenName();
+    viewData.csrfToken = CSRFProtection.generateToken();
+    viewData.genericError = Resource.msg('cko.flow.error.generic', 'cko', null);
+    viewData.loadError = Resource.msg('cko.flow.error.unavailable', 'cko', null);
+    viewData.incompleteError = Resource.msg('cko.flow.card.incomplete', 'cko', null);
+
+    res.json({ error: false, ckoFlow: viewData });
+
+    return next();
+});
+
+/**
+ * The surcharge of a commercial card for the basket as it is now. Only shown:
+ * the amount charged is calculated again when the payment is submitted.
+ */
+server.get('SurchargeNotice', server.middleware.https, function(req, res, next) {
+    var basket = BasketMgr.getCurrentBasket();
+
+    var isShown = basket && flowHelper.isCardDisplay();
+
+    res.json({
+        notice: isShown ? flowHelper.getSurchargeNotice(basket) : '',
+        summary: isShown ? flowHelper.getSurchargeSummary(basket) : null,
+    });
+
+    return next();
+});
+
+/**
+ * Pays the payment session from the server, for the order total including the
+ * surcharge of a commercial card. Called from the Flow handleSubmit callback,
+ * which needs the Checkout.com response unmodified.
+ */
+server.post('Submit', server.middleware.https, csrfProtection.validateAjaxRequest, function(req, res, next) {
+    var order = flowPaymentHelper.getSessionOrder(req.form.orderNo);
+    var isCardForm = req.form.cardForm === 'true';
+    // eslint-disable-next-line no-undef
+    var sessionId = isCardForm ? session.privacy.ckoFlowCardSessionId : session.privacy.ckoFlowSessionId;
+
+    if (!order) {
+        res.json(getPaymentErrorPayload());
+
+        return next();
+    }
+
+    if (!sessionId || !req.form.sessionData) {
+        res.json({ error: true, errorMessage: Resource.msg('cko.flow.error.generic', 'cko', null) });
+
+        return next();
+    }
+
+    var submitted;
+
+    try {
+        submitted = flowHelper.submitPaymentSession(order, sessionId, String(req.form.sessionData), req.form.cardCategory, isCardForm);
+    } catch (e) {
+        Logger.getLogger('checkoutcom').error('Flow Submit failed for order {0}: {1}', order.getOrderNo(), e.message);
+        submitted = { error: true };
+    }
+
+    if (submitted.unverified) {
+        // Kept open: checked again by the abandoned-order check and the webhooks
+        res.json(getPaymentUnverifiedPayload());
+
+        return next();
+    }
+
+    // On an error the order stays open, so the shopper can try again
+    res.json(submitted.error
+        ? { error: true, errorMessage: Resource.msg('cko.flow.error.generic', 'cko', null) }
+        : { error: false, payment: submitted.payment });
+
+    return next();
+});
+
+/**
  * Settles the order after the Flow component reports a completed payment.
  * Called over AJAX from the onPaymentCompleted callback.
  */
@@ -304,7 +415,7 @@ server.post('Complete', server.middleware.https, csrfProtection.validateAjaxRequ
 
         flowPaymentHelper.clearSession();
 
-        res.json(getPaymentErrorPayload());
+        res.json(getPaymentErrorPayload(result));
 
         return next();
     }
@@ -401,7 +512,12 @@ server.get('HandleReturn', server.middleware.https, function(req, res, next) {
         }
 
         flowPaymentHelper.clearSession();
-        paymentHelper.getFailurePageRedirect(res);
+
+        if (result.surchargeMismatch) {
+            res.redirect(paymentHelper.getPaymentErrorUrl(paymentHelper.PAYMENT_ERRORS.SURCHARGE));
+        } else {
+            paymentHelper.getFailurePageRedirect(res);
+        }
 
         return next();
     }

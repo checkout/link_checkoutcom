@@ -70,14 +70,16 @@ var klarnaHelper = {
                         { paymentToken: transactionID }
                     );
 
-                    if (ckoHelper.paymentResponseValidation(verifyServiceResponse) && verifyServiceResponse.amount) {
-                        // Approved and paid, for this order, in its amount and currency
-                        if (orderGuard.isPaymentFor(order, verifyServiceResponse)) {
+                    if (verifyServiceResponse && verifyServiceResponse.id) {
+                        // Approved and paid (or pending), for this order, in its amount and currency
+                        if (orderGuard.isPaymentFor(order, verifyServiceResponse, { allowPending: true })) {
+                            // A pending payment has not paid yet: the order is not exported until it is
+                            responseData.awaitingPayment = verifyServiceResponse.status === 'Pending';
                             responseData.riskFlagged = orderGuard.isRiskFlagged(verifyServiceResponse);
 
                             return responseData;
                         }
-                        errorMessage = 'Klarna payment ' + transactionID + ' (' + verifyServiceResponse.amount + ' ' + verifyServiceResponse.currency + ', ' + verifyServiceResponse.status + ') does not pay the order ' + order.orderNo + ' (' + ckoHelper.getAmount(order) + ' ' + order.getCurrencyCode() + '). Released.';
+                        errorMessage = 'Klarna payment ' + transactionID + ' (' + verifyServiceResponse.amount + ' ' + verifyServiceResponse.currency + ', ' + verifyServiceResponse.status + ', approved=' + verifyServiceResponse.approved + ', reference=' + verifyServiceResponse.reference + ') does not pay the order ' + order.orderNo + ' (' + ckoHelper.getAmount(order) + ' ' + order.getCurrencyCode() + '). Released.';
                         Logger.error(errorMessage);
 
                         if (orderGuard.isLive(verifyServiceResponse)) {
@@ -105,14 +107,16 @@ var klarnaHelper = {
     },
 
     /**
-     * Handle the payment response.
+     * Handle the payment response. A Klarna payment is accepted as Pending, with
+     * no reference: whether it pays the order is told by the payment read back,
+     * not by the fields of this response.
      * @param {Object} gatewayResponse The gateway response data
      * @returns {Object} The payment success or failure
      */
     handleResponse: function(gatewayResponse) {
         // Prepare the result
         var result = {
-            error: !ckoHelper.paymentResponseValidation(gatewayResponse),
+            error: !gatewayResponse || typeof gatewayResponse !== 'object' || !gatewayResponse.id,
             redirectUrl: false,
         };
 

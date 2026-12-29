@@ -55,6 +55,16 @@
     font-size: 0.875rem;
 }
 
+/* Card form in the payment step: the surcharge is shown there and in the review step */
+.cko-flow-surcharge.alert {
+    margin-bottom: 1rem;
+}
+
+[data-checkout-stage="customer"] .cko-flow-surcharge,
+[data-checkout-stage="shipping"] .cko-flow-surcharge {
+    display: none;
+}
+
 /* Billing step tab */
 .flow-info {
     padding: 0.5rem 0;

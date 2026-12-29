@@ -143,7 +143,7 @@ function authorizeKlarna(order) {
                 phone: billingAddress.phone,
                 country: billingAddress.countryCode,
             },
-            purchase_amount: order.totalGrossPrice * 100,
+            purchase_amount: order.purchaseAmount,
             shipping_address: {
                 given_name: shippingAddress.firstName,
                 family_name: shippingAddress.lastName,

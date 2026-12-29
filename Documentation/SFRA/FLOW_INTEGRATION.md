@@ -71,6 +71,64 @@ In inline mode that page is also used as the fallback whenever the inline mount 
 possible (for example a network error while fetching the session), so
 an order can always still be paid for.
 
+**Card form in the payment step** (`card`). The card is entered before the review step and
+charged when the order is placed:
+
+1. In the payment step, `js/flow/flowCard.js` gets a payment session made from the basket
+   (`CKOFlow-CardSession`) and mounts Flow without its pay button.
+2. *Next: Place Order* checks the card form. It stays on the page, hidden, in the review step.
+3. *Place Order* creates the order, then submits the form. `CKOFlow-Submit` pays the session
+   with the order's number, total, addresses, items and return URLs. 3D Secure opens over the
+   checkout page.
+
+What is different in this mode:
+
+- **Cards, and redirect methods on request.** With `ckoFlowPaymentMethods` empty it is cards
+  only. Methods that send the shopper to another page can be added there, for example
+  `card,ideal,bancontact`: `alipay_cn`, `alipay_hk`, `bancontact`, `benefit`, `dana`, `eps`,
+  `gcash`, `ideal`, `kakaopay`, `knet`, `mobilepay`, `multibanco`, `octopus`, `p24`, `qpay`,
+  `swish`, `tng`, `truemoney`, `twint` and `vipps` (`CARD_DISPLAY_REDIRECT_METHODS` in
+  `ckoFlowConfig.js`). The shopper is redirected after *Place Order* and comes back through
+  `CKOFlow-HandleReturn` or `CKOFlow-HandleFail`. Test each method on the sandbox first.
+- **Not possible in this mode**, and left out even when listed: methods with their own button
+  (Apple Pay, Google Pay, PayPal, Klarna), and those that show a code or wait for an app inside
+  the form (Blik, Bizum, MB WAY, WeChat Pay, PayNow), because the form is hidden by then. They
+  need the `inline` or `page` mode.
+- **The methods offered** depend on the country and currency when the form is loaded: the
+  billing address, or the shipping address until there is one.
+- **Remember Me.** The session carries the shopper's email and phone (the billing phone, or the
+  shipping one), so Flow can offer Remember Me when it is enabled on the Checkout.com account.
+- **A declined card** fails the order, restores the basket and returns to the payment step,
+  where the card is entered again.
+- **Reloading the page** clears the card. On the review step, or when the card form could not
+  be loaded, placing the order shows Flow below the payment summary, as in the `inline` mode.
+- **Level 2 data** (`processing.*`) is not sent: Checkout.com does not accept it when a
+  session is submitted, and the order does not exist when it is created.
+
+### Storefront style
+
+With `ckoFlowMatchStorefront` on (the default), `js/flow/flowTheme.js` reads the storefront's
+styles just before Flow is mounted and passes them as the Flow `appearance` option. This works
+in every display mode. It reads them from hidden elements with the standard SFRA classes:
+
+| Flow | Storefront |
+|------|------------|
+| Background, text | What is around the form |
+| Fields: font, colours, border, corners | `.form-control` |
+| Field labels: font | `.form-control-label` |
+| Pay button: font, colours, corners | `.btn.btn-primary` |
+| Secondary text, errors, box border | `.text-muted`, `.invalid-feedback`, `.card` |
+
+The values in `ckoFlowAppearance` win over these, one by one: `{"button":{"fontSize":"18px"}}`
+changes the size and keeps the storefront's font.
+
+- **Web fonts** are not supported by Flow in the card number, expiry and CVV fields. They use
+  the next font of the storefront's `font-family`.
+- **Unreadable combinations** are left out. For example, on a dark page with white fields the
+  fields take the page background, because Flow has one text colour for both.
+- **Stores that do not use the SFRA classes** should set `ckoFlowAppearance`, or change the
+  classes in `flowTheme.js`.
+
 ---
 
 ## Files
@@ -83,15 +141,18 @@ an order can always still be paid for.
 | `cartridge/scripts/services/flowSessions.js` | `POST /payment-sessions` service wrapper (sandbox + live) |
 | `cartridge/scripts/helpers/flowHelper.js` | Builds the payment session, reads payments back, voids |
 | `cartridge/scripts/helpers/flowPaymentHelper.js` | Turns a confirmed payment into a placed order |
+| `cartridge/models/productLineItems.js` | Lists the surcharge line on order pages and emails |
 | `cartridge/scripts/helpers/phoneHelper.js` | Phones as `{ country_code, number }` for Checkout.com requests |
 | `cartridge/scripts/hooks/payment/processor/CHECKOUTCOM_FLOW.js` | `Handle` / `Authorize` |
 | `cartridge/scripts/hooks/payment/processor/CHECKOUTCOM_FLOW_form_processor.js` | `processForm` |
-| `cartridge/controllers/CKOFlow.js` | `Session`, `Show`, `Complete`, `HandleReturn`, `HandleFail` |
+| `cartridge/controllers/CKOFlow.js` | `Session`, `Show`, `CardSession`, `SurchargeNotice`, `Submit`, `Complete`, `HandleReturn`, `HandleFail` |
 | `cartridge/templates/default/checkout/flow/flowPayment.isml` | The standalone Flow page (fallback) |
 | `cartridge/templates/default/checkout/billing/paymentOptions/tabs/flowTab.isml` | Billing step tab |
 | `cartridge/templates/default/checkout/billing/paymentOptions/contents/flowContent.isml` | Billing step tab content |
 | `cartridge/client/default/js/flow/flowComponent.js` | Loads the bundle, mounts the component, settles the order |
 | `cartridge/client/default/js/flow/flowInline.js` | Mounts Flow inline in the place order step |
+| `cartridge/client/default/js/flow/flowTheme.js` | Reads the storefront's fonts, colours and borders for the Flow `appearance` option |
+| `cartridge/client/default/js/flow/flowCard.js` | Card form in the payment step, submitted when the order is placed |
 | `cartridge/client/default/js/flow.js` | Boots the component on the standalone Flow page |
 | `cartridge/static/default/css/flow.css` | Flow page, inline panel and tab styles |
 
@@ -123,6 +184,17 @@ an order can always still be paid for.
 
    `npm run build` compiles `client/default/js/flow.js` to
    `static/default/js/flow.js`, the same way the MB WAY, Bizum and ACH scripts are built.
+
+   To rebuild `Cartridges.zip` after changing anything under `Cartridges/`, commit the
+   changes (including the compiled files) and run this from the repository root:
+
+   ```bash
+   git archive --format=zip -o Cartridges.zip HEAD:Cartridges
+   ```
+
+   The archive is built from the last commit, so uncommitted changes are left out. The
+   cartridge folders sit at its top level, so it can be unzipped directly in the code
+   version's folder over WebDAV.
 
 2. **Import the metadata** in Business Manager
    (_Administration → Site Development → Site Import & Export_).
@@ -172,9 +244,14 @@ an order can always still be paid for.
    | Preference | Type | Default | Notes |
    | --- | --- | --- | --- |
    | `ckoFlowEnabled` | boolean | `false` | Master switch. The billing tab is hidden while this is off. |
-   | `ckoFlowPaymentMethods` | string | empty | Optional comma separated allow-list, e.g. `card,googlepay,klarna`. Empty means "everything enabled on the account". |
-   | `ckoFlowAppearance` | text | empty | Optional JSON for the Flow `appearance` option, e.g. `{"colorAction":"#000000"}`. Invalid JSON is logged and ignored. |
-   | `ckoFlowDisplayMode` | enum | `inline` | `inline` shows Flow in the checkout place order step, below the payment summary; `page` redirects to the separate Flow page. |
+   | `ckoFlowPaymentMethods` | string | empty | Optional comma separated allow-list, e.g. `card,googlepay,klarna`. Empty means "everything enabled on the account". In the `card` display mode: cards, plus the redirect methods listed here. |
+   | `ckoFlowMatchStorefront` | boolean | `true` | Flow takes its fonts, colours, borders and rounded corners from the storefront. See [Storefront style](#storefront-style). |
+   | `ckoFlowAppearance` | text | empty | Optional JSON for the Flow `appearance` option, e.g. `{"colorAction":"#000000"}`. Its values win over the storefront's. Invalid JSON is logged and ignored. |
+   | `ckoFlowDisplayMode` | enum | `inline` | `inline` shows Flow in the checkout place order step, below the payment summary; `page` redirects to the separate Flow page; `card` shows a card form in the payment step (cards only). |
+   | `ckoFlowSurchargeEnabled` | boolean | `false` | *Enable Surcharge*: surcharge commercial cards (see [Commercial card surcharge](#commercial-card-surcharge)). |
+   | `ckoFlowSurchargeAmount` | string | empty | *Surcharge Amount*: a percentage of the order total, e.g. `2.8` is 2.8%. |
+   | `ckoFlowLevelThreeEnabled` | boolean | `false` | *Send Level 3 Data*: the full Level 2 / Level 3 data for US commercial cards. |
+   | `ckoFlowCommodityCode` | string | empty | *Commodity Code* sent with Level 3 data for products without their own (`ckoCommodityCode` on the product). |
 
    Flow reuses the existing cartridge configuration for everything else: `ckoMode`,
    `ckoAutoCapture` and `ckoAutoCaptureTime` (_Checkout.com Payment Settings_),
@@ -216,6 +293,44 @@ an order can always still be paid for.
 
 ---
 
+## Commercial card surcharge
+
+With *Enable Surcharge* on, paying with a card whose `card_category` is `COMMERCIAL` adds
+the *Surcharge Amount*, a percentage of the order total (shipping and tax included), to
+the amount charged: with `2.8`, an order of £100.00 is charged £102.80. `processing.surcharge_amount` is not used
+(Checkout.com supports it for US merchants only): the whole payment amount is updated.
+
+1. `onCardBinChanged` gives the category of the card entered. For a commercial card the
+   shopper sees the surcharge and the new total above the payment form, before paying.
+2. On Pay, the Flow `handleSubmit` callback posts to `CKOFlow-Submit`. The server adds the
+   surcharge to the order, or removes it when the shopper retries with another card, and
+   calls `POST /payment-sessions/{id}/submit` with the new order total as `amount`.
+3. The payment is verified against the order total, as without a surcharge.
+
+The surcharge is always calculated on the server. With the setting off, Flow submits the
+payment itself, except in the `card` display mode, which always uses `CKOFlow-Submit`. In
+that mode the surcharge is shown in the payment and review steps: in a notice above the
+button, and in the order summary as its own line, with the total including it.
+
+- **On the order** the surcharge is a product line item of its own, `CKO_CARD_SURCHARGE`
+  ("Commercial card surcharge"), quantity 1, with no tax and no catalog product. Do not
+  create a product with that ID. The order total is the amount charged, so captures, refunds
+  and exports include it. Check that your order management system does not try to ship it.
+  Order pages and emails list it with the products, and the subtotal includes it. It is
+  taken out of the basket given back after a failed payment.
+- **Wallets** (Apple Pay, Google Pay) are not surcharged, even with a commercial card: Flow
+  does not report its category before the payment, and the wallet has already shown the total.
+- **The browser is not trusted.** The category it sends only sets the amount to charge. No
+  order is placed until the category Checkout.com reports for the payment agrees with the
+  surcharge on the order, and the amount paid includes it. Otherwise the payment is voided
+  (or refunded when captured), the order fails with a note, and the shopper is asked to
+  enter the card again. When Checkout.com reports no category, the order is placed as it is.
+- **Invalid percentage** (`2,8`, `2.8%`, `0`, over 100): Business Manager refuses to save it.
+  An empty value can be saved; with *Enable Surcharge* on, no surcharge is applied and an
+  error is logged.
+
+---
+
 ## Notes and limitations
 
 - **Processing channel.** `ckoProcessingChannelId` is required on NAS accounts. It is
@@ -246,7 +361,8 @@ an order can always still be paid for.
   shipping address's own, or the billing phone when it has none.
 - **Line items.** Shipping is always sent as its own item, and tax is sent as its own
   item under a net taxation policy, so the items always add up to the session amount.
-  BNPL methods rendered by Flow require this.
+  BNPL methods rendered by Flow require this. Product amounts are after every discount,
+  whole-order discounts included. With *Send Level 3 Data* on, shipping and tax are not items.
 - **Visa and Mastercard Level 2 / Level 3 data.** Corporate and purchasing cards can
   qualify for lower interchange when the payment carries enhanced data. Only the values
   the order has are sent:
@@ -254,21 +370,37 @@ an order can always still be paid for.
   | Field | Sent | From |
   | --- | --- | --- |
   | `processing.order_id` | With the payment session (the order exists when it is created) and Business Manager captures of card payments | The order number, up to 15 characters |
-  | `processing.tax_amount`, `processing.shipping_amount` | With the payment session, and a Business Manager capture of the whole order for a card payment | The order's tax and shipping totals |
-  | `items[].tax_amount` | Net taxation only (item prices exclude tax) | Each product line's tax |
+  | `processing.tax_amount`, `processing.shipping_amount` | With the payment session when *Send Level 3 Data* is on, and a Business Manager capture of the whole order for a card payment | The order's tax and shipping totals |
+  | `items[].tax_amount` | When *Send Level 3 Data* is on | Each product line's tax |
   | `items[].unit_of_measure` | When the product has one | The product's **Unit** in the catalog, as a measure code such as `EACH`, `KILO` or `LITR`; other values are left out |
 
   The data is on the session, so payments captured at once (*Auto capture*, with no *Auto capture time*) carry it.
+  The session is shared by every method Flow offers. Klarna refuses a tax total that the items
+  don't carry (`tax_amount_invalid`), and payment sessions accept no tax rate per item, so the
+  tax and shipping totals are left out unless *Send Level 3 Data* is on.
   A partial capture sends the order number only, because the order's tax and shipping
   wouldn't be true for part of it. Captures of other methods (Klarna, PayPal, APMs) send no
-  Level 2 data. `commodity_code` and `duty_amount` aren't sent: B2C Commerce has no
-  standard field for them.
+  Level 2 data.
+
+  **Full Level 3 data** is off by default. Checkout.com documents these programs for US
+  domestic payments with commercial cards only. Turn on *Send Level 3 Data* to also send
+  `items[].commodity_code`, `items[].discount_amount`, `processing.duty_amount` (always 0) and
+  a unit of measure for every product (`EACH` when it has none). Names are cut to 26
+  characters and references to the last 12. The items are then the products only, so that
+  `amount` = items + `processing.tax_amount` + `processing.shipping_amount`, as the schemes
+  require. It has no effect when prices include tax or in the `card` display mode. Set the
+  commodity codes, and test any pay later method Flow offers before enabling it. Orders without
+  tax don't qualify for Mastercard Level 2: payment sessions don't accept `items[].tax_exempt`.
 - **Pending methods.** Delayed notification methods (Multibanco, Fawry, …) return
   `Pending`. The order is placed with payment status *Not Paid* and export status
   *Not exported*, so it is not fulfilled before it is paid. The existing webhook handlers
   mark it paid when the shopper settles the voucher, and its approval or capture makes it
   ready for export; a decline, expiry or cancellation cancels the order. Redirect methods
-  that return `Pending` (Tamara, Alipay+) are handled the same way.
+  that return `Pending` (iDEAL, Bancontact, EPS, P24, Tamara, Alipay+) are handled the
+  same way. This needs the webhook to send `payment_approved`, `payment_captured`,
+  `payment_declined`, `payment_expired`, `payment_canceled` and `payment_voided`. A payment
+  that goes through after its order failed is voided or refunded automatically, with a note
+  on the order.
 - **Saved cards.** Flow stores credentials on the Checkout.com side, not in the SFCC
   customer wallet. The cartridge's own saved-card feature (`CHECKOUTCOM_CARD`) is
   unchanged and continues to use the SFCC wallet.

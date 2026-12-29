@@ -66,16 +66,26 @@ function isRecordedOrMarked(order, payment) {
 
 /**
  * Whether a verified payment counts as a success for its order. Tamara and
- * Alipay settle as Captured or Pending; the other methods by their response
+ * Alipay settle as Captured or Pending (Authorized just before the capture); the other methods by their response
  * code, or by their type for vouchers and redirect methods.
+ *
+ * A bank payment (iDEAL, Bancontact, EPS, P24...) is usually still Pending when
+ * the shopper is back: Checkout.com confirms it only by webhook. On the success
+ * URL it places the order, which then waits for the webhook to be exported (or
+ * cancelled). On the failure URL the shopper cancelled: it never does.
  * @param {dw.order.Order} order The order
  * @param {Object} payment The payment read back from Checkout.com
+ * @param {boolean} [onSuccessUrl] Whether Checkout.com sent the shopper to the success URL
  * @returns {boolean} True when the order may be placed
  */
-function isReturnSuccess(order, payment) {
+function isReturnSuccess(order, payment, onSuccessUrl) {
     if (!order || !payment || typeof payment !== 'object' || !payment.id || !isPaidAmount(order, payment)
         || !ckoHelper.isOwnSitePayment(payment) || !isRecordedOrMarked(order, payment)) {
         return false;
+    }
+
+    if (onSuccessUrl && payment.status === 'Pending' && order.getPaymentInstruments('CHECKOUTCOM_APM').length > 0) {
+        return true;
     }
 
     var settlesAsCapturedOrPending = order.getPaymentInstruments(constants.CKO_TAMARA_PAYMENTINSTRUMENT).length > 0
@@ -83,7 +93,7 @@ function isReturnSuccess(order, payment) {
         || order.getPaymentInstruments(constants.CKO_ALIPAYCN_PAYMENTINSTRUMENT).length > 0;
 
     return settlesAsCapturedOrPending
-        ? (payment.status === 'Captured' || payment.status === 'Pending')
+        ? (payment.status === 'Captured' || payment.status === 'Pending' || (payment.status === 'Authorized' && payment.approved !== false))
         : ckoHelper.redirectPaymentSuccess(payment);
 }
 
@@ -247,8 +257,9 @@ function releaseClosedOrderPayment(order, payment, success) {
  * @param {Object} req The request
  * @param {Object} res The response
  * @param {Object} verified The result of verifyRedirect
+ * @param {boolean} onSuccessUrl Whether the shopper arrived on the success URL
  */
-function settleRedirect(req, res, verified) {
+function settleRedirect(req, res, verified, onSuccessUrl) {
     var order = verified.order;
     var payment = verified.payment;
 
@@ -265,7 +276,8 @@ function settleRedirect(req, res, verified) {
         return;
     }
 
-    var success = isReturnSuccess(order, payment);
+    // Without a cko-session-id it is not known to be the gateway's own redirect
+    var success = isReturnSuccess(order, payment, onSuccessUrl && !verified.byReference);
     var owned = isShoppersOrder(req, order);
     var confirm = function(placedOrder) {
         if (owned) {
@@ -307,7 +319,7 @@ function settleRedirect(req, res, verified) {
         return;
     }
 
-    // A pending payment (Tamara, Alipay+) has not paid yet: the order is not
+    // A pending payment (a bank payment, Tamara, Alipay+) has not paid yet: the order is not
     // exported until a webhook confirms it
     var placed = orderGuard.placeOrder(order, null, { awaitingPayment: payment.status === 'Pending', payment: payment });
 
@@ -430,7 +442,7 @@ function settlePolledOrder(res, order, notification, paymentMethodId, mailbox) {
  * @returns {string} The controller response
  */
 server.get('HandleReturn', server.middleware.https, function(req, res, next) {
-    settleRedirect(req, res, verifyRedirect(req.querystring || {}));
+    settleRedirect(req, res, verifyRedirect(req.querystring || {}), true);
 
     return next();
 });
@@ -441,7 +453,7 @@ server.get('HandleReturn', server.middleware.https, function(req, res, next) {
  * @returns {string} The controller response
  */
 server.get('HandleFail', server.middleware.https, function(req, res, next) {
-    settleRedirect(req, res, verifyRedirect(req.querystring || {}));
+    settleRedirect(req, res, verifyRedirect(req.querystring || {}), false);
 
     return next();
 });
@@ -736,6 +748,20 @@ server.post('GetShippingMethods', server.middleware.https, csrfProtection.valida
 
     var currentBasket = BasketMgr.getCurrentBasket();
 
+    // No basket (an expired session, or one not created yet): nothing to ship
+    if (!currentBasket) {
+        res.json({
+            error: true,
+            shipMethods: shipMethods,
+            shipCosts: shipCosts,
+            salesTax: salesTax,
+            discounts: discounts,
+            productDiscountTotal: 0,
+        });
+
+        return next();
+    }
+
     var productDiscountTotal = 0;
     var productLineItems = currentBasket.getProductLineItems();
     for (var index = 0; index < productLineItems.length; index++) {
@@ -946,7 +972,9 @@ server.post('CreateBasketForPDP', csrfProtection.validateAjaxRequest, function(r
     if (productId !== 'null') {
         if (currentBasket) {
             Transaction.wrap(function() {
-                quantity = 1;
+                // The quantity selected on the page; addProductToCart checks the stock
+                var requestedQuantity = Number(req.form.quantity);
+                quantity = requestedQuantity >= 1 && requestedQuantity % 1 === 0 ? requestedQuantity : 1;
                 cartResult = cartHelper.addProductToCart(
                     currentBasket,
                     productId,
@@ -991,10 +1019,28 @@ server.post('CreateBasketForPDP', csrfProtection.validateAjaxRequest, function(r
         cartHelper.getReportingUrlAddToCart(currentBasket, cartResult.error);
     }
 
+    // Not added (out of stock): give the shopper their own basket back
+    if (cartResult.error) {
+        ckoHelper.restoreBasket();
+    }
+
     res.json({
         success: !cartResult.error,
         error: cartResult.error,
+        message: cartResult.message,
     });
+
+    return next();
+});
+
+/**
+ * A CSRF token for the shopper's own session. Product pages are cached and shared
+ * between shoppers, so the token in their HTML can be another session's: sending it
+ * fails the check, and SFRA then logs the shopper out. This response is not cached,
+ * and other sites cannot read it.
+ */
+server.get('Token', server.middleware.https, csrfProtection.generateToken, function(req, res, next) {
+    res.json({ token: res.getViewData().csrf.token });
 
     return next();
 });

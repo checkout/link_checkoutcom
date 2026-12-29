@@ -144,6 +144,11 @@ function savePaymentInformation(req, basket, billingData) {
             customer
         );
 
+        // Checkout.com gave no token for the card: it is paid with, but not saved
+        if (!saveCardResult) {
+            return;
+        }
+
         req.currentCustomer.wallet.paymentInstruments.push({
             creditCardHolder: saveCardResult.creditCardHolder,
             maskedCreditCardNumber: saveCardResult.maskedCreditCardNumber,

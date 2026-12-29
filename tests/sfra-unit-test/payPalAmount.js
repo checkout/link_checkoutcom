@@ -33,6 +33,7 @@ function realOrderGuard(ckoHelper) {
 describe('payPalHelper', function() {
     var requests;
     var readBack;
+    var accepted;
     var orderGuard;
     var helper;
     var order = {
@@ -44,6 +45,7 @@ describe('payPalHelper', function() {
 
     beforeEach(function() {
         requests = [];
+        accepted = { id: 'pay_1', reference: 'ORDER-1' };
         readBack = { id: 'pay_1', reference: 'ORDER-1', approved: true, amount: 4500, currency: 'EUR', status: 'Captured' };
         var ckoHelper = withSiteMarker({
             getHost: function() { return ''; },
@@ -58,7 +60,7 @@ describe('payPalHelper', function() {
             gatewayClientRequest: function(service, request) {
                 requests.push({ service: service, request: request });
 
-                return service.indexOf('verify') !== -1 ? readBack : { id: 'pay_1', reference: 'ORDER-1' };
+                return service.indexOf('verify') !== -1 ? readBack : accepted;
             },
             getFormattedPrice: function(value) { return String(Math.round(Number(value) * 100)); },
         });
@@ -104,6 +106,34 @@ describe('payPalHelper', function() {
         assert.isFalse(result.error);
         assert.equal(result.transactionID, 'pay_1');
         assert.isFalse(orderGuard.reversePayment.called);
+    });
+
+    it('accepts a payment that is still pending, and keeps its order from being exported', function() {
+        // The documented 202 response: no reference, amount or approved
+        accepted = { id: 'pay_1', status: 'Pending' };
+        readBack.status = 'Pending';
+        readBack.approved = false;
+
+        var result = pay();
+
+        assert.isFalse(result.error);
+        assert.isTrue(result.awaitingPayment);
+        assert.equal(result.transactionID, 'pay_1');
+        assert.isFalse(orderGuard.reversePayment.called);
+    });
+
+    it('still refuses a pending payment for another amount, a declined one, and a request that failed', function() {
+        readBack.status = 'Pending';
+        readBack.approved = false;
+        readBack.amount = 100;
+        assert.isTrue(pay().error);
+
+        readBack.amount = 4500;
+        readBack.status = 'Declined';
+        assert.isTrue(pay().error);
+
+        accepted = 422;
+        assert.isTrue(pay().error);
     });
 
     it('releases a payment for another amount or currency, and fails it', function() {

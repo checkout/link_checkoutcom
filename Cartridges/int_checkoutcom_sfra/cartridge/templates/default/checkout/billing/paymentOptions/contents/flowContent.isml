@@ -5,17 +5,32 @@
     the place order step (js/flow/flowInline.js), or on the CKOFlow-Show page as a
     fallback. This tab only carries the payment method selection, and loads
     flow.css for the inline panel.
+
+    In the card display mode it also holds the card form (js/flow/flowCard.js),
+    outside .payment-form-fields so nothing of it is posted with the billing form.
 </iscomment>
 <isscript>
     var assets = require('*/cartridge/scripts/assets.js');
     assets.addCss('/css/flow.css');
+    var isFlowCardForm = require('*/cartridge/scripts/helpers/flowHelper').isCardDisplay();
 </isscript>
 <div class="tab-pane flow-content" id="flow-content" role="tabpanel">
     <fieldset class="payment-form-fields">
         <input type="hidden" class="form-control" name="${pdict.forms.billingForm.paymentMethod.htmlName}" value="" />
         <input type="hidden" name="${pdict.csrf.tokenName}" value="${pdict.csrf.token}" />
-        <div class="flow-info">
-            <p class="flow-info-message">${Resource.msg('cko.flow.info','cko',null)}</p>
-        </div>
+        <isif condition="${!isFlowCardForm}">
+            <div class="flow-info">
+                <p class="flow-info-message">${Resource.msg('cko.flow.info','cko',null)}</p>
+            </div>
+        </isif>
     </fieldset>
+    <isif condition="${isFlowCardForm}">
+        <div id="cko-flow-card"
+             data-session-url="${URLUtils.https('CKOFlow-CardSession')}"
+             data-load-error="${Resource.msg('cko.flow.card.unavailable','cko',null)}"
+             data-incomplete-error="${Resource.msg('cko.flow.card.incomplete','cko',null)}">
+            <div id="cko-flow-card-error" class="alert alert-danger d-none" role="alert"></div>
+            <div id="cko-flow-card-container" class="cko-flow-container"></div>
+        </div>
+    </isif>
 </div>

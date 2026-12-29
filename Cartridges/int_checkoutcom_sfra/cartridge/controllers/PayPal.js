@@ -4,6 +4,7 @@
 
 var server = require('server');
 var BasketMgr = require('dw/order/BasketMgr');
+var TaxMgr = require('dw/order/TaxMgr');
 var ckoHelper = require('*/cartridge/scripts/helpers/ckoHelper');
 var orderGuard = require('*/cartridge/scripts/helpers/orderGuard');
 var csrfProtection = require('*/cartridge/scripts/middleware/csrf');
@@ -13,6 +14,7 @@ var COHelpers = require('*/cartridge/scripts/checkout/checkoutHelpers');
 var URLUtils = require('dw/web/URLUtils');
 var Site = require('dw/system/Site');
 var Resource = require('dw/web/Resource');
+var Logger = require('dw/system/Logger').getLogger('checkoutcom');
 
 /**
  * Set request data for PayPal context service
@@ -24,20 +26,25 @@ function setRequestData(basket, shippingPreference) {
     var amountToBePaid = basket.totalGrossPrice.value;
     var shippingAddress = basket.shipments[0].shippingAddress;
     var shippingCost = basket.adjustedShippingTotalGrossPrice.value;
-    var items = (basket.allProductLineItems).toArray();
     var processingChannelId = Site.getCurrent().getCustomPreferenceValue('ckoProcessingChannelId');
+
+    var currencyCode = basket.getCurrencyCode();
+    // In the currency's own minor units (none for JPY), as the order amount
+    var toMinorUnits = function(value) {
+        return Number(ckoHelper.getFormattedPrice(Number(value).toFixed(2), currencyCode));
+    };
 
     var requestData = {
         source: {
             type: 'paypal',
         },
-        currency: session.getCurrency().getCurrencyCode(),
+        currency: currencyCode,
         payment_type: 'Regular',
         authorization_type: 'Final',
-        amount: parseFloat((amountToBePaid * 100).toFixed()),
+        amount: toMinorUnits(amountToBePaid),
         capture: true,
         processing: {
-            shipping_amount: parseFloat((shippingCost * 100).toFixed()),
+            shipping_amount: toMinorUnits(shippingCost),
             shipping_preference: shippingPreference,
         },
         items: [],
@@ -57,22 +64,16 @@ function setRequestData(basket, shippingPreference) {
         };
     }
 
+    // On a site whose prices include tax, the tax is already in them
+    var addTax = TaxMgr.getTaxationPolicy() === TaxMgr.TAX_POLICY_NET;
     var subTotal = 0;
-    items.forEach(function(item) {
-        var itemQuantity = item.quantity.value;
-        var itemProratedPrice = (item.proratedPrice.value / itemQuantity);
-        var itemTaxRate = item.getTaxRate();
-        var unitPrice = parseFloat(((itemProratedPrice + (itemProratedPrice * itemTaxRate)) * 100).toFixed());
-        if (unitPrice > 0) {
-            // to avoid unit price zero error for option products
-            var newItem = {
-                name: item.productName,
-                unit_price: unitPrice,
-                quantity: itemQuantity,
-            };
-            subTotal += (unitPrice * itemQuantity);
-            requestData.items.push(newItem);
-        }
+    ckoHelper.getContextItems(basket, requestData.amount, addTax).forEach(function(item) {
+        subTotal += item.unitPrice * item.quantity;
+        requestData.items.push({
+            name: item.name,
+            unit_price: item.unitPrice,
+            quantity: item.quantity,
+        });
     });
     // Adjust shipping price to accomodate the rounding off error
     if (subTotal + requestData.processing.shipping_amount !== requestData.amount) {
@@ -80,6 +81,61 @@ function setRequestData(basket, shippingPreference) {
     }
 
     return requestData;
+}
+
+/**
+ * The shopper's email and shipping address from an approved payment context. The
+ * customer object is not always there: the name is then the shipping one, and the
+ * email the account's when the shopper is logged in.
+ * @param {Object} context The payment context read back from Checkout.com
+ * @param {Object} [profile] The logged in shopper's profile
+ * @returns {Object} email (empty when unknown) and address
+ */
+function getShopper(context, profile) {
+    var request = context.payment_request || {};
+    var source = request.source || {};
+    var holder = source.account_holder || {};
+    var customer = request.customer || context.customer || {};
+    var shipping = request.shipping || {};
+    var address = shipping.address || {};
+    var phone = address.phone || shipping.phone || customer.phone || {};
+    var names = String(customer.name || '').split(' ');
+
+    return {
+        email: customer.email || holder.email || (profile && profile.email) || '',
+        address: {
+            firstName: shipping.first_name || names[0] || holder.first_name || '',
+            lastName: shipping.last_name || names.slice(1).join(' ') || holder.last_name || '',
+            address1: address.address_line1 || '',
+            address2: address.address_line2 || '',
+            city: address.city || '',
+            postalCode: address.zip || '',
+            countryCode: address.country || '',
+            phone: phone.number || '',
+            stateCode: address.state || '',
+        },
+    };
+}
+
+/**
+ * The field names of a response, without their values (personal data), for the log.
+ * @param {*} value The response, or a part of it
+ * @returns {*} The same structure, with the type of each value
+ */
+function describeFields(value) {
+    if (Array.isArray(value)) {
+        return value.slice(0, 1).map(describeFields);
+    }
+
+    if (!value || typeof value !== 'object') {
+        return value === null || value === '' ? 'empty' : typeof value;
+    }
+
+    return Object.keys(value).reduce(function(fields, key) {
+        fields[key] = describeFields(value[key]); // eslint-disable-line no-param-reassign
+
+        return fields;
+    }, {});
 }
 
 /**
@@ -207,6 +263,7 @@ server.post('ExpressCheckout', server.middleware.https, csrfProtection.validateA
 
     // The gates of the standard PlaceOrder
     if (!expressCheckoutHelper.canOrder(req, currentBasket, 'CHECKOUTCOM_PAYPAL')) {
+        Logger.error('PayPal express checkout refused: no basket, express PayPal is off, the session is blocked, or a product is offline');
         ckoHelper.restoreBasket();
         res.json({
             error: true,
@@ -218,6 +275,7 @@ server.post('ExpressCheckout', server.middleware.https, csrfProtection.validateA
     // Verify that the payment context ID belongs to the current session
     var storedContextId = session.privacy.ckoPayPalContextId || null;
     if (!storedContextId || paymentContextId !== storedContextId) {
+        Logger.error('PayPal express checkout refused: the payment context is not the one of this session');
         ckoHelper.restoreBasket();
         res.json({
             error: true,
@@ -238,6 +296,7 @@ server.post('ExpressCheckout', server.middleware.https, csrfProtection.validateA
     }
 
     if (response.status !== 'OK') {
+        Logger.error('PayPal express checkout refused: the payment context could not be read ({0})', response.status);
         ckoHelper.restoreBasket();
         res.json({
             error: true,
@@ -249,22 +308,24 @@ server.post('ExpressCheckout', server.middleware.https, csrfProtection.validateA
     var responseData = response.object;
     responseData.paymentContext_id = paymentContextId;
     var ckoPayPalData = JSON.stringify(responseData);
-    var emailAddress = responseData.payment_request.customer.email;
+    var shopper = getShopper(responseData, req.currentCustomer && req.currentCustomer.profile);
 
-    var name = responseData.payment_request.customer.name.split(' ');
-    result.address = {
-        firstName: name[0],
-        lastName: name[1],
-        address1: responseData.payment_request.shipping.address.address_line1,
-        address2: responseData.payment_request.shipping.address.address_line2 || '',
-        city: responseData.payment_request.shipping.address.city,
-        postalCode: responseData.payment_request.shipping.address.zip,
-        countryCode: responseData.payment_request.shipping.address.country,
-        phone: responseData.payment_request.shipping.address.phone && responseData.payment_request.shipping.address.phone.number ? responseData.payment_request.shipping.address.phone.number : '',
-        stateCode: responseData.payment_request.shipping.address.state,
-    };
+    if (!shopper.email || !shopper.address.address1 || !shopper.address.countryCode) {
+        Logger.error('PayPal express checkout refused: no email or shipping address in the payment context. Fields received: {0}', JSON.stringify(describeFields(responseData)));
+        ckoHelper.restoreBasket();
+        res.json({
+            error: true,
+            message: Resource.msg('error.paypal.service.unavailable', 'cko', null),
+        });
+        return next();
+    }
+
+    var emailAddress = shopper.email;
+    result.address = shopper.address;
 
     result.shippingBillingSame = true;
+    // The method the PayPal amount was calculated with, not the site's default
+    result.shippingMethod = currentBasket.defaultShipment.shippingMethodID;
 
     COHelpers.copyShippingAddressToShipment(
         result,
@@ -272,6 +333,16 @@ server.post('ExpressCheckout', server.middleware.https, csrfProtection.validateA
     );
 
     COHelpers.recalculateBasket(currentBasket);
+
+    if (!expressCheckoutHelper.isBasketValid(currentBasket)) {
+        Logger.error('PayPal express checkout refused: the basket is not valid (stock, coupons, tax or shipping address)');
+        ckoHelper.restoreBasket();
+        res.json({
+            error: true,
+            errorMessage: Resource.msg('error.technical', 'checkout', null),
+        });
+        return next();
+    }
 
     if (!ckoPayPalData) {
         ckoHelper.restoreBasket();
@@ -285,6 +356,7 @@ server.post('ExpressCheckout', server.middleware.https, csrfProtection.validateA
     var order = payPalHelper.setPaymentData(req, ckoPayPalData, result.address, emailAddress);
 
     if (!order) {
+        Logger.error('PayPal express checkout refused: no order created (PayPal does not apply to this shopper, country or amount)');
         ckoHelper.restoreBasket();
         res.json({
             error: true,
@@ -297,6 +369,7 @@ server.post('ExpressCheckout', server.middleware.https, csrfProtection.validateA
     var fraudDetectionStatus = orderGuard.screenOrder(req, currentBasket, order);
 
     if (fraudDetectionStatus.status === 'fail') {
+        Logger.error('PayPal express checkout refused: fraud detection, order {0}', order.orderNo);
         ckoHelper.restoreBasket();
         res.json({
             error: true,
@@ -310,6 +383,7 @@ server.post('ExpressCheckout', server.middleware.https, csrfProtection.validateA
     var handlePaymentResult = COHelpers.handlePayments(order, order.orderNo);
 
     if (handlePaymentResult.error === true) {
+        Logger.error('PayPal express checkout refused: the payment failed, order {0}', order.orderNo);
         ckoHelper.restoreBasket();
         res.json({
             error: true,
@@ -331,6 +405,7 @@ server.post('ExpressCheckout', server.middleware.https, csrfProtection.validateA
     var placeOrderResult = orderGuard.placeOrder(order, fraudDetectionStatus, { awaitingPayment: !!handlePaymentResult.awaitingPayment, riskFlagged: !!handlePaymentResult.riskFlagged });
 
     if (placeOrderResult.error) {
+        Logger.error('PayPal express checkout refused: order {0} could not be placed', order.orderNo);
         // Not placed: failed first, and only then is its payment released (one
         // placed by a concurrent request keeps it)
         orderGuard.failAndRelease(order);

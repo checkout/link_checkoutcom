@@ -31,8 +31,9 @@ function buildContextRequest(basket) {
     var localeCountry = ckoHelper.getLanguage().split('-')[1] || '';
     var countryCode = addressCountry || localeCountry;
 
+    // Rounded as the order amount (getAmount), which must match it when it is charged
     var amount = parseInt(ckoHelper.getFormattedPrice(
-        basket.getTotalGrossPrice().getValue(),
+        basket.getTotalGrossPrice().getValue().toFixed(2),
         basket.getCurrencyCode()
     ), 10);
 
@@ -83,13 +84,14 @@ function buildItems(order) {
     for (var i = 0; i < productLineItems.length; i++) {
         var pli = productLineItems[i];
         var quantity = pli.getQuantityValue();
-        var totalPrice = pli.getAdjustedPrice().getValue();
+        // After every discount, the line's share of the whole-order ones included
+        var totalPrice = pli.getProratedPrice().getValue();
         var unitPrice = quantity > 0 ? totalPrice / quantity : totalPrice;
 
         items.push({
             name: pli.getProductName(),
             quantity: quantity,
-            unit_price: parseInt(ckoHelper.getFormattedPrice(unitPrice, currencyCode), 10),
+            unit_price: parseInt(ckoHelper.getFormattedPrice(unitPrice.toFixed(2), currencyCode), 10),
             reference: pli.getProductID(),
             type: 'physical',
         });
@@ -110,7 +112,7 @@ function buildShipping(order) {
     var currencyCode = order.getCurrencyCode();
 
     var shipping = {
-        amount: parseInt(ckoHelper.getFormattedPrice(shippingAmount, currencyCode), 10),
+        amount: parseInt(ckoHelper.getFormattedPrice(shippingAmount.toFixed(2), currencyCode), 10),
     };
 
     if (shippingAddress) {

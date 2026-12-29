@@ -484,6 +484,40 @@ var eventsHelper = {
     },
 
     /**
+     * A payment that goes through after its order failed (the shopper came back
+     * on the failure URL, then the bank confirmed the payment): the order was
+     * never placed and never will be, so the money is given back.
+     * @param {Object} hook The gateway webhook data
+     * @param {dw.order.Order} order The failed order
+     */
+    releaseFailedOrderPayment: function(hook, order) {
+        if (hook.type !== 'payment_approved' && hook.type !== 'payment_captured') {
+            return;
+        }
+
+        var orderGuard = require('*/cartridge/scripts/helpers/orderGuard');
+        // Read back: it may have been released already when the order was failed
+        var payment = orderGuard.readPayment(hook.data.id);
+
+        if (!payment) {
+            require('dw/system/Logger').getLogger('checkoutcom').error('Payment {0} went through for failed order {1} but could not be read: check it on the Checkout.com Dashboard.', hook.data.id, order.getOrderNo());
+
+            return;
+        }
+
+        if (payment.reference !== order.getOrderNo() || ['Authorized', 'Captured', 'Partially Captured', 'Paid'].indexOf(payment.status) === -1) {
+            return;
+        }
+
+        var released = orderGuard.reversePayment(payment, order.getOrderNo());
+
+        Transaction.wrap(function() {
+            order.addNote('Checkout.com', 'Payment ' + payment.id + ' (' + payment.status + ') went through after this order failed. '
+                + (released ? 'It was released (voided or refunded).' : 'It could not be released: void or refund it on the Checkout.com Dashboard.'));
+        });
+    },
+
+    /**
      * An order placed with a pending payment is not exported until it is paid.
      * Its approval or capture releases it for export; a decline, expiry or
      * cancellation cancels it, so it is never fulfilled without payment.
@@ -495,6 +529,12 @@ var eventsHelper = {
      */
     settleAwaitingOrder: function(hook, fundingIds) {
         var order = hook && hook.data && hook.data.reference ? OrderMgr.getOrder(hook.data.reference) : null;
+
+        if (order && order.getStatus().getValue() === Order.ORDER_STATUS_FAILED) {
+            this.releaseFailedOrderPayment(hook, order);
+
+            return;
+        }
 
         if (!order || order.getExportStatus().getValue() !== Order.EXPORT_STATUS_NOTEXPORTED) {
             return;

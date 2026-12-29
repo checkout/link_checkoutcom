@@ -12,6 +12,7 @@ var formHelpers = require('base/checkout/formErrors');
 var klarna = require('../klarna');
 var tabby = require('../tabby');
 var flowInline = require('../flow/flowInline');
+var flowCard = require('../flow/flowCard');
 var scrollAnimate = require('base/components/scrollAnimate');
 var location = window.location;
 var history = window.history;
@@ -239,6 +240,13 @@ if(script) {
 
                     formHelpers.clearPreviousErrors('.payment-form');
 
+                    // Checkout.com Flow card form: completed before the review step
+                    if (!flowCard.validate()) {
+                        defer.reject();
+
+                        return defer;
+                    }
+
                     var billingAddressForm = $('#dwfrm_billing .billing-address-block :input').serialize();
 
                     $('body').trigger('checkout:serializeBilling', {
@@ -417,7 +425,10 @@ if(script) {
                                     defer.reject(data);
                                 }
                             } else {
-                                if (data.flowSessionUrl) {
+                                if (flowCard.submit(data)) {
+                                    // Checkout.com Flow: paid with the card form of the payment
+                                    // step, which sends the shopper to the confirmation page
+                                } else if (data.flowSessionUrl) {
                                     // Checkout.com Flow: the order is created, mount Flow in this
                                     // step instead of redirecting to the Flow page at continueUrl
                                     flowInline.start(data);
@@ -707,6 +718,7 @@ var exports = {
 
     initialize: function() {
         $('#checkout-main').checkout();
+        flowCard.init();
     },
 
     updateCheckoutView: function() {

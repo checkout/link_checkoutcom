@@ -45,7 +45,8 @@
                     data-technical="${Resource.msg('error.technical', 'checkout', null)}"
                     data-invalid="${Resource.msg('error.payment.not.valid', 'checkout', null)}"
                     data-unverified="${Resource.msg('cko.payment.unverified', 'cko', null)}"
-                    data-released="${Resource.msg('cko.payment.released', 'cko', null)}"></span>
+                    data-released="${Resource.msg('cko.payment.released', 'cko', null)}"
+                    data-surcharge="${Resource.msg('cko.payment.surcharge', 'cko', null)}"></span>
                 <input type="hidden" name="localizedNewAddressTitle" value="${Resource.msg('msg.new.address', 'checkout', null)}"/>
             </fieldset>
 

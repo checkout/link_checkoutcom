@@ -10,7 +10,7 @@ var base = require('../product/base');
  * @return {Object} - response
  */
 function createBasketFromPDP() {
-    var csrfToken = $('input[name="csrf_token"]').val();
+    var csrfToken = expressPaypal.getCsrfToken();
     var $productContainer = $('[id="ckoProductID"]').closest('.product-detail');
     var options = base.getOptions($productContainer) || [];
     var response = {
@@ -23,6 +23,7 @@ function createBasketFromPDP() {
         data: {
             pid: jQuery('[id="ckoProductID"]').val(),
             options: options,
+            quantity: $productContainer.find('.quantity-select').first().val() || 1,
             csrf_token: csrfToken,
         },
         method: 'POST',
@@ -48,7 +49,7 @@ function createOrder() {
         paymentContextID = paymentContext ? paymentContext.id : '';
         return paymentContext.partner_metadata.order_id;
     }
-    expressPaypal.showError();
+    expressPaypal.showError(response && response.message);
     return '';
 }
 
@@ -56,7 +57,7 @@ function createOrder() {
  * Calls PayPal express Restore basket function
  */
 function onCancel() {
-    var csrfToken = $('input[name="csrf_token"]').val();
+    var csrfToken = expressPaypal.getCsrfToken();
     $.ajax({
         type: 'POST',
         url: $('#ckoRestoreBasket').val(),
@@ -90,7 +91,7 @@ function renderPayPalButtons() {
             createOrder: createOrder,
             onApprove: onApprove,
             onCancel: onCancel,
-            style: $('.paypal-dynamic-button-block').attr('data-paypal-button-config') ? JSON.parse($('.paypal-dynamic-button-block').attr('data-paypal-button-config')).pdp : '',
+            style: expressPaypal.getButtonStyle('pdp'),
         }).render('#paypal-button-container');
     }
 }

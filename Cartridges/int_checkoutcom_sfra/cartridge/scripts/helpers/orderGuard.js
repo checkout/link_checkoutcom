@@ -160,13 +160,35 @@ var orderGuard = {
     },
 
     /**
+     * Whether a payment covers the commercial card surcharge of a Flow order:
+     * the surcharge matches the card charged, and the amount paid includes it.
+     * Checked on the order as it is when placed, for every route that places it.
+     * @param {dw.order.Order} order The order, freshly read
+     * @param {Object} [payment] The payment it is placed with
+     * @returns {boolean} False when the order must not be placed with this payment
+     */
+    isSurchargePaid: function(order, payment) {
+        var flowConfig = require('*/cartridge/config/ckoFlowConfig');
+
+        if (!payment || order.getPaymentInstruments(flowConfig.PAYMENT_METHOD_ID).toArray().length === 0) {
+            return true;
+        }
+
+        var flowHelper = require('*/cartridge/scripts/helpers/flowHelper');
+
+        return flowHelper.isSurchargeCorrect(order, payment)
+            && (flowHelper.getAppliedSurcharge(order) === 0 || this.isPaidAmount(order, payment));
+    },
+
+    /**
      * Place an order once. Never fails the order: the caller decides what a
      * failure means (it usually releases the payment and fails the order).
      * @param {dw.order.Order} order The order
      * @param {Object} [fraudDetectionStatus] The fraud hook result: 'flag' leaves the order not confirmed
      * @param {Object} [options] awaitingPayment: the payment is pending, so the order is not exported until it is paid;
      *     payment (or riskFlagged): the payment it is placed with, whose Checkout.com risk flag keeps it not confirmed
-     * @returns {Object} error, alreadyPlaced (placed by another request), closed (failed or cancelled)
+     * @returns {Object} error, alreadyPlaced (placed by another request), closed (failed or cancelled),
+     *     surchargeMismatch (not placed: the payment does not cover the card surcharge due)
      */
     placeOrder: function(order, fraudDetectionStatus, options) {
         var current = this.reload(order);
@@ -195,6 +217,15 @@ var orderGuard = {
                 return { error: true, closed: true, order: current };
             }
 
+            if (!this.isSurchargePaid(current, options && options.payment)) {
+                return {
+                    error: true,
+                    closed: false,
+                    surchargeMismatch: true,
+                    order: current,
+                };
+            }
+
             try {
                 Transaction.begin();
 
@@ -216,6 +247,10 @@ var orderGuard = {
                     : Order.EXPORT_STATUS_READY);
                 Transaction.commit();
 
+                if (options && options.awaitingPayment) {
+                    this.exportIfPaid(current, options.payment);
+                }
+
                 return { error: false, alreadyPlaced: false, order: current };
             } catch (e) {
                 Transaction.rollback();
@@ -235,6 +270,41 @@ var orderGuard = {
         log.error('Order {0} could not be placed: {1}', current.getOrderNo(), lastError ? lastError.message : 'unknown error');
 
         return { error: true, closed: !this.isOpen(current), order: current };
+    },
+
+    /**
+     * Release an order just placed with a pending payment for export when it has
+     * been paid meanwhile. The webhook confirming the payment may arrive before
+     * the order is placed: it then finds nothing to release, and is not sent
+     * again. Never fails: an order still unpaid waits for its webhook.
+     * @param {dw.order.Order} order The placed order
+     * @param {Object} [payment] The payment it was placed with; else the one recorded on it
+     */
+    exportIfPaid: function(order, payment) {
+        var paymentId = payment && payment.id ? payment.id : this.recordedPaymentIds(order)[0];
+        var latest = this.readPayment(paymentId);
+
+        if (!this.isPaymentFor(order, latest)) {
+            return;
+        }
+
+        var current = order;
+
+        // Once more on a fresh copy when a webhook wrote the order meanwhile
+        for (var attempt = 1; attempt <= 2; attempt += 1) {
+            try {
+                var target = current;
+
+                Transaction.wrap(function() { // eslint-disable-line no-loop-func
+                    target.setExportStatus(Order.EXPORT_STATUS_READY);
+                });
+
+                return;
+            } catch (e) {
+                log.warn('Order {0} is paid but could not be released for export (attempt {1}): {2}', order.getOrderNo(), attempt, e.message);
+                current = this.reload(current);
+            }
+        }
     },
 
     /**
@@ -546,7 +616,14 @@ var orderGuard = {
      * @returns {boolean} True when the payment pays the order
      */
     isPaymentFor: function(order, payment, options) {
-        if (!order || !payment || typeof payment !== 'object' || !payment.id || payment.approved === false) {
+        if (!order || !payment || typeof payment !== 'object' || !payment.id) {
+            return false;
+        }
+
+        // A pending payment is not approved yet: that is not a decline
+        var isPending = !!options && options.allowPending === true && payment.status === 'Pending';
+
+        if (payment.approved === false && !isPending) {
             return false;
         }
 
@@ -554,9 +631,7 @@ var orderGuard = {
             return false;
         }
 
-        var statuses = PAID_PAYMENT_STATUSES.concat(options && options.allowPending ? ['Pending'] : []);
-
-        return statuses.indexOf(payment.status) !== -1 && this.isPaidAmount(order, payment);
+        return (isPending || PAID_PAYMENT_STATUSES.indexOf(payment.status) !== -1) && this.isPaidAmount(order, payment);
     },
 
     /**

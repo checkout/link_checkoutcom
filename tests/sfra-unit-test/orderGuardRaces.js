@@ -161,6 +161,8 @@ function fakes(ordersByNo, overrides) {
             'dw/system/Transaction': { wrap: function(fn) { return fn(); }, begin: function() {}, commit: function() {}, rollback: function() {} },
             '*/cartridge/scripts/helpers/ckoHelper': ckoHelper,
             '*/cartridge/config/constants': constants,
+            '*/cartridge/config/ckoFlowConfig': flowConfig,
+            '*/cartridge/scripts/helpers/flowHelper': options.surcharge || { isSurchargeCorrect: function() { return true; }, getAppliedSurcharge: function() { return 0; } },
         },
     };
 }
@@ -571,6 +573,31 @@ describe('Flow: completion races (flowPaymentHelper)', function() {
         assert.lengthOf(env.calls.gateway.filter(function(call) { return call.data.chargeId; }), 0);
     });
 
+    // Exploit: the browser reports a commercial card as a consumer one, or has
+    // Flow pay without CKOFlow-Submit, so the order has no surcharge
+    it('a payment that does not match the surcharge due never places the order, and is released', function() {
+        var order = flowOrder();
+        var surcharge = { isSurchargeCorrect: function() { return false; }, getAppliedSurcharge: function() { return 0; } };
+        var env = fakes({ '00001': order }, { surcharge: surcharge, gateway: function() { return { action_id: 'x' }; } });
+        var result = loadFlow(env, { noteSurchargeMismatch: sinon.stub() }).helper.completeOrder(order, 'pay_1', { id: 'pay_1', status: 'Authorized', reference: '00001', amount: 4500, currency: 'EUR' });
+
+        assert.isTrue(result.surchargeMismatch);
+        assert.deepEqual(env.calls.placed, []);
+        assert.deepEqual(env.calls.failed, ['00001']);
+        assert.deepEqual(env.calls.gateway.map(function(call) { return call.data.chargeId; }), ['pay_1']);
+    });
+
+    // Exploit: a second CKOFlow-Submit adds the surcharge to the order after a
+    // payment was made without it
+    it('a surcharge added to the order after the payment does not count as paid', function() {
+        var order = flowOrder();
+        var surcharge = { isSurchargeCorrect: function() { return true; }, getAppliedSurcharge: function() { return 1.4; } };
+        var guard = loadGuard(fakes({ '00001': order }, { surcharge: surcharge }));
+
+        assert.isTrue(guard.placeOrder(order, null, { payment: { id: 'pay_1', status: 'Authorized', amount: 4360, currency: 'EUR' } }).surchargeMismatch);
+        assert.isFalse(guard.placeOrder(order, null, { payment: { id: 'pay_1', status: 'Authorized', amount: 4500, currency: 'EUR' } }).error);
+    });
+
     // Exploit: a shopper posts another shopper's payment id with their own
     // order. The payment does not match, but it is not theirs to release.
     it('a payment id of another order posted with an open order never refunds or voids it', function() {
@@ -819,6 +846,45 @@ describe('Webhooks: stale and out-of-order events (eventsHelper)', function() {
         loadEvents(fakes({ '00001': order }, { gateway: paid('pay_1') })).settleAwaitingOrder(hook('payment_captured', 'pay_1'));
 
         assert.equal(order.exportStatus, ORDER.EXPORT_STATUS_READY);
+    });
+
+    it('an order placed as pending is exported when its payment was confirmed just before', function() {
+        var place = function(gateway) {
+            var order = makeOrder({ instruments: [{ method: 'CHECKOUTCOM_APM', transactionID: 'pay_1' }] });
+
+            loadGuard(fakes({ '00001': order }, { gateway: gateway })).placeOrder(order, null, { awaitingPayment: true, payment: { id: 'pay_1', status: 'Pending' } });
+            assert.equal(order.status, ORDER.ORDER_STATUS_NEW);
+
+            return order.exportStatus;
+        };
+
+        assert.equal(place(paid('pay_1')), ORDER.EXPORT_STATUS_READY);
+        assert.equal(place(paid('pay_1', 'Pending')), ORDER.EXPORT_STATUS_NOTEXPORTED);
+        assert.equal(place(function() { return null; }), ORDER.EXPORT_STATUS_NOTEXPORTED);
+    });
+
+    it('a payment that goes through after its order failed is given back, once', function() {
+        var run = function(status, type, reference) {
+            var order = makeOrder({ status: ORDER.ORDER_STATUS_FAILED, instruments: [{ method: 'CHECKOUTCOM_APM', transactionID: 'pay_1' }] });
+            var env = fakes({ '00001': order }, {
+                gateway: function(service) {
+                    return service.indexOf('cko.transaction') === 0 ? { action_id: 'act_2' } : Object.assign(paid('pay_1', status)(), { reference: reference || '00001' });
+                },
+            });
+
+            loadEvents(env).settleAwaitingOrder(hook(type, 'pay_1'));
+
+            return {
+                notes: order.notes.length,
+                actions: env.calls.gateway.map(function(call) { return call.serviceId; }).filter(function(id) { return id.indexOf('cko.transaction') === 0; }),
+            };
+        };
+
+        assert.deepEqual(run('Captured', 'payment_captured'), { notes: 1, actions: ['cko.transaction.refund.sandbox.service'] });
+        assert.deepEqual(run('Authorized', 'payment_approved'), { notes: 1, actions: ['cko.transaction.void.sandbox.service'] });
+        assert.deepEqual(run('Refunded', 'payment_captured'), { notes: 0, actions: [] });
+        assert.deepEqual(run('Declined', 'payment_declined'), { notes: 0, actions: [] });
+        assert.deepEqual(run('Captured', 'payment_captured', '00002'), { notes: 0, actions: [] });
     });
 
     it('an expired pending payment cancels its order, which is never exported', function() {

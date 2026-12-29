@@ -1,0 +1,58 @@
+/* Express payment buttons (product page, cart and mini cart): one column, same width, height and corners */
+.cko-express-buttons .cko-express-button {
+    margin-top: 10px !important;
+}
+
+/* The checkout button above leaves 16px (10px on small screens): 10px in all */
+.checkout-continue .cko-express-buttons {
+    margin-top: -6px;
+}
+
+.cko-express-buttons fieldset {
+    margin: 0;
+}
+
+.cko-express-buttons .google-pay-button,
+.cko-express-buttons .minicart-google-pay-button,
+.cko-express-buttons button.dw-apple-pay-button {
+    display: block;
+    width: 100% !important;
+    max-width: none;
+    height: 45px !important;
+    min-height: 0;
+    margin-right: 0 !important;
+    margin-bottom: 0 !important;
+    margin-left: 0 !important;
+    border-radius: 4px;
+}
+
+.cko-express-buttons .google-pay-button,
+.cko-express-buttons .minicart-google-pay-button {
+    margin-top: 0;
+    padding: 12px 24px;
+}
+
+/* PayPal's block is inline: without this it leaves a gap below */
+.cko-express-buttons .paypal-dynamic-button-block {
+    line-height: 0;
+}
+
+.cko-express-buttons .paypal-dynamic-button-block > div {
+    vertical-align: top;
+}
+
+/* Small screens: the edges of SFRA's own button in the bar at the bottom. SFRA pads every div of the cart's bar */
+@media only screen and (max-width: 543.98px) {
+    .cart-and-ipay .cko-express-buttons {
+        padding: 0 1%;
+    }
+
+    .checkout-continue .cko-express-buttons {
+        margin-top: -10px;
+        padding: 0 10px 10px;
+    }
+
+    .checkout-continue .cko-express-buttons div {
+        padding: 0;
+    }
+}

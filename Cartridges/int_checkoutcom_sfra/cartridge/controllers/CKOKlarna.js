@@ -54,9 +54,14 @@ server.post('CreateContext', server.middleware.https, csrfProtection.validateAja
         } else if (currentBasket.defaultShipment.shippingAddress && currentBasket.defaultShipment.shippingAddress.countryCode) {
             billingCountryCode = currentBasket.defaultShipment.shippingAddress.countryCode.value;
         }
+        var currencyCode = currentBasket.getCurrencyCode();
+        // Whole minor units, as the order amount: 19.99 * 100 is 1998.9999999999998
+        var toMinorUnits = function(value) {
+            return Number(ckoHelper.getFormattedPrice(Number(value).toFixed(2), currencyCode));
+        };
         var requestData = {
-            currency: currentBasket.getCurrencyCode(),
-            amount: currentBasket.totalGrossPrice.value * 100,
+            currency: currencyCode,
+            amount: toMinorUnits(currentBasket.totalGrossPrice.value),
             source: {
                 type: 'klarna',
                 account_holder: {
@@ -74,21 +79,15 @@ server.post('CreateContext', server.middleware.https, csrfProtection.validateAja
         };
 
         var subTotal = 0;
-        (currentBasket.allProductLineItems).toArray().forEach(function(item) {
-            var itemQuantity = item.quantity.value;
-            var itemProratedPrice = (item.proratedPrice.value / itemQuantity);
-            var unitPrice = parseFloat((itemProratedPrice * 100).toFixed());
-            if (unitPrice > 0) {
-                var newItem = {
-                    name: item.productName,
-                    unit_price: unitPrice,
-                    total_amount: unitPrice * itemQuantity,
-                    quantity: itemQuantity,
-                    reference: item.getUUID(),
-                };
-                subTotal += (unitPrice * itemQuantity);
-                requestData.items.push(newItem);
-            }
+        ckoHelper.getContextItems(currentBasket, requestData.amount, false).forEach(function(item) {
+            subTotal += item.unitPrice * item.quantity;
+            requestData.items.push({
+                name: item.name,
+                unit_price: item.unitPrice,
+                total_amount: item.unitPrice * item.quantity,
+                quantity: item.quantity,
+                reference: item.lineItem.getUUID(),
+            });
         });
         // Adjust shipping price to accomodate the rounding off error
         if (subTotal + requestData.processing.shipping_amount !== requestData.amount) {
@@ -197,7 +196,7 @@ server.post('OnApprove', csrfProtection.validateAjaxRequest, function(req, res, 
     }
 
     // Places the order (once: a concurrent approval placing it first is a success)
-    var placeOrderResult = orderGuard.placeOrder(order, fraudDetectionStatus, { riskFlagged: !!handlePaymentResult.riskFlagged });
+    var placeOrderResult = orderGuard.placeOrder(order, fraudDetectionStatus, { awaitingPayment: !!handlePaymentResult.awaitingPayment, riskFlagged: !!handlePaymentResult.riskFlagged });
     if (placeOrderResult.error) {
         // Not placed: failed first, and only then is its payment released (one
         // placed by a concurrent request keeps it)

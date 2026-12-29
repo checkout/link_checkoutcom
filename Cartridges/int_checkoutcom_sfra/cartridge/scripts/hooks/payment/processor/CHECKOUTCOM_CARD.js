@@ -8,6 +8,7 @@ var PaymentMgr = require('dw/order/PaymentMgr');
 var PaymentStatusCodes = require('dw/order/PaymentStatusCodes');
 var Resource = require('dw/web/Resource');
 var Transaction = require('dw/system/Transaction');
+var Logger = require('dw/system/Logger');
 
 /** CKO Util */
 var ckoHelper = require('*/cartridge/scripts/helpers/ckoHelper');
@@ -21,7 +22,7 @@ var constants = require('*/cartridge/config/constants');
 /**
  * Creates a token. This should be replaced by utilizing a tokenization provider
  * @param {Object} paymentData The data of the payment
- * @returns {string} a token
+ * @returns {Object|null} The token (sourceId) and the card's bin, or null when Checkout.com gives none
  */
 function createToken(paymentData) {
     var requestData = {
@@ -41,16 +42,29 @@ function createToken(paymentData) {
         },
     };
 
+    // The same channel as the payment (cardHelper.buildRequest)
+    var processingChannelId = ckoHelper.getValue(constants.CKO_PROCESSING_CHANNEL_ID);
+
+    if (processingChannelId) {
+        requestData.processing_channel_id = processingChannelId;
+    }
+
     var idResponse = ckoHelper.gatewayClientRequest(
         'cko.card.charge.' + ckoHelper.getValue(constants.CKO_MODE) + '.service',
         requestData
     );
 
-    if (idResponse && idResponse !== 400) {
+    // A refused request is answered with its HTTP status (401, 422, ...), not a payment
+    if (idResponse && idResponse.source && idResponse.source.id) {
         return { sourceId: idResponse.source.id, bin: idResponse.source.bin };
     }
 
-    return '';
+    Logger.getLogger('checkoutcom').error(
+        'The card could not be saved: Checkout.com gave no token for it ({0}).',
+        typeof idResponse === 'object' && idResponse ? 'payment status ' + idResponse.status : 'HTTP status ' + idResponse
+    );
+
+    return null;
 }
 
 /**
@@ -189,10 +203,17 @@ function Handle(basket, paymentInformation, paymentMethodID, req) {
                     expirationYear: paymentInformation.expirationYear.value,
                     email: basket.getCustomerEmail(),
                 });
-                creditCardToken = tokenResult.sourceId;
-                creditCardBin = tokenResult.bin;
+
+                // Without a token the card is not saved, and is charged by its number
+                if (tokenResult) {
+                    creditCardToken = tokenResult.sourceId;
+                    creditCardBin = tokenResult.bin;
+                }
             }
-            paymentInstrument.setCreditCardToken(creditCardToken);
+
+            if (creditCardToken) {
+                paymentInstrument.setCreditCardToken(creditCardToken);
+            }
         } else if (paymentInformation.creditCardToken) {
             // A saved card is charged by its token, whether or not "save card" is ticked
             paymentInstrument.setCreditCardToken(paymentInformation.creditCardToken);

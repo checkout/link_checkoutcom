@@ -229,6 +229,7 @@ describe('Return lookups: CKOFlow HandleReturn / HandleFail', function() {
     beforeEach(function() {
         routes = {};
         flowHelper = {
+            isCardDisplay: function() { return false; },
             isEnabled: function() { return true; },
             getPaymentDetails: sinon.spy(function() { return null; }),
         };
@@ -261,6 +262,7 @@ describe('Return lookups: CKOFlow HandleReturn / HandleFail', function() {
             '*/cartridge/scripts/middleware/csrf': {},
             '*/cartridge/scripts/helpers/ckoHelper': withSiteMarker({}),
             '*/cartridge/scripts/helpers/paymentHelper': paymentHelper,
+            'dw/order/BasketMgr': {},
             '*/cartridge/scripts/helpers/flowHelper': flowHelper,
             '*/cartridge/scripts/helpers/flowPaymentHelper': flowPaymentHelper,
         });

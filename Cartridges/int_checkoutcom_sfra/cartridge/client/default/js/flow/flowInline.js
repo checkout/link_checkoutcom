@@ -49,7 +49,8 @@ function lockCheckout() {
  * @param {Object} config The Flow configuration returned by CKOFlow-Session
  */
 function renderPanel(config) {
-    $('.' + PANEL_CLASS).remove();
+    // The card form's surcharge notice sits with the buttons, which are hidden now
+    $('.' + PANEL_CLASS + ', .cko-flow-surcharge').remove();
 
     var $panel = $('<div>').addClass('card ' + PANEL_CLASS);
     var $header = $('<div>').addClass('card-header clearfix');
@@ -138,4 +139,7 @@ function start(placeOrderData) {
 
 module.exports = {
     start: start,
+    getCsrfToken: getCsrfToken,
+    lockCheckout: lockCheckout,
+    toComponentConfig: toComponentConfig,
 };

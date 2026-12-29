@@ -101,7 +101,9 @@ module.exports = {
                         }
                         $("#ckoCartesBancaireBin").val(cardBin);
                         var form = {
-                            cardBin: cardBin
+                            cardBin: cardBin,
+                            // Without it SFRA logs the shopper out
+                            csrf_token: $('input[name="csrf_token"]').val()
                         };
                         var verifyCartesBancaireURL = $("#ckoVerifyCartesBinUrl").val();
                         $.ajax({

@@ -20,7 +20,7 @@
         <processor-id>CHECKOUTCOM_APPLE_PAY</processor-id>
     </payment-method>
 	<payment-method method-id="CHECKOUTCOM_PAYPAL">
-        <name xml:lang="x-default">Checkout.com Paypal</name>
+        <name xml:lang="x-default">Checkout.com PayPal</name>
         <processor-id>CHECKOUTCOM_PAYPAL</processor-id>
     </payment-method>
     <payment-method method-id="CHECKOUTCOM_KLARNA">
@@ -33,7 +33,7 @@
         <processor-id>CHECKOUTCOM_ALMA</processor-id>
     </payment-method>
     <payment-method method-id="CHECKOUTCOM_MBWAY">
-        <name xml:lang="x-default">Checkout.com MB Way</name>
+        <name xml:lang="x-default">Checkout.com MB WAY</name>
         <processor-id>CHECKOUTCOM_MBWAY</processor-id>
         <countries>
             <country country-code="PT"/>

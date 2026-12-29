@@ -233,6 +233,20 @@ var flowPaymentHelper = {
         // order is not exported until a webhook confirms the capture
         var placed = orderGuard.placeOrder(order, null, { awaitingPayment: isPending, payment: payment });
 
+        if (placed.surchargeMismatch) {
+            // This payment can never pay the order: released whoever asks, the
+            // order's own shopper giving the order up first
+            flowHelper.noteSurchargeMismatch(placed.order, payment);
+
+            if (owned) {
+                this.failAndRelease(placed.order, payment);
+            } else {
+                orderGuard.reversePayment(payment, order.getOrderNo());
+            }
+
+            return { error: true, surchargeMismatch: true, order: null };
+        }
+
         if (placed.error) {
             // Not placed: the order is failed first, and only then are the
             // shopper's funds released (void, or refund when captured). One
@@ -423,6 +437,13 @@ var flowPaymentHelper = {
             // No-op when the shopper already has a basket, so calling this more
             // than once per request cannot duplicate their items.
             ckoHelper.checkAndRestoreBasket(current);
+            // The surcharge belongs to the failed payment, not to the basket
+            var basket = BasketMgr.getCurrentBasket();
+
+            if (basket) {
+                flowHelper.applySurcharge(basket, 0);
+            }
+
             this.restoreCoupons(current);
         }
     },
@@ -679,6 +700,7 @@ var flowPaymentHelper = {
         /* eslint-disable no-undef */
         session.privacy.ckoFlowOrderNo = null;
         session.privacy.ckoFlowSessionId = null;
+        session.privacy.ckoFlowCardSessionId = null;
         session.privacy.ckoFlowCancelToken = null;
         session.privacy.ckoFlowCancelOrderNo = null;
         /* eslint-enable no-undef */

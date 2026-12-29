@@ -88,18 +88,22 @@
                     <div class="row">
                         <div class="col-12 checkout-continue">
                             <isinclude template="cart/checkoutButtons" />
-                            <isif condition="${dw.system.Site.getCurrent().getCustomPreferenceValue('ckoApplePayEnabled')}">
-                                <isapplepay class="w-100 my-0 mb-sm-3"></isapplepay>
-                            </isif>
-                            <isif condition="${dw.system.Site.getCurrent().getCustomPreferenceValue('ckoGooglePayEnabled')}">
-                                <isinclude template="checkout/billing/paymentOptions/contents/expressGooglePayContent" />
-                            </isif>
-                            <isif condition="${dw.system.Site.getCurrent().getCustomPreferenceValue('ckoPayPalEnabledOnCart')}">
-                                <div class="btn paypal-payment-express w-100 w-100 pl-0 pr-0">
-                                    <isset name="cart" value="true" scope="page" />
-                                    <isinclude template="checkout/billing/paymentOptions/contents/expressPaypalContent" />
-                                </div>
-                            </isif>
+                            <div class="cko-express-buttons">
+                                <isif condition="${dw.system.Site.getCurrent().getCustomPreferenceValue('ckoApplePayEnabled')}">
+                                    <isapplepay class="cko-express-button"></isapplepay>
+                                </isif>
+                                <isif condition="${dw.system.Site.getCurrent().getCustomPreferenceValue('ckoGooglePayEnabled')}">
+                                    <div class="cko-express-button">
+                                        <isinclude template="checkout/billing/paymentOptions/contents/expressGooglePayContent" />
+                                    </div>
+                                </isif>
+                                <isif condition="${dw.system.Site.getCurrent().getCustomPreferenceValue('ckoPayPalEnabledOnCart')}">
+                                    <div class="cko-express-button">
+                                        <isset name="cart" value="true" scope="page" />
+                                        <isinclude template="checkout/billing/paymentOptions/contents/expressPaypalContent" />
+                                    </div>
+                                </isif>
+                            </div>
                         </div>
                     </div>
                 </div>

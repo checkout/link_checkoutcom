@@ -166,6 +166,7 @@ server.prepend('PlaceOrder', server.middleware.https, server.middleware.post, cs
         return;
     }
 
+    var ckoHelper = require('*/cartridge/scripts/helpers/ckoHelper');
     var orderGuard = require('*/cartridge/scripts/helpers/orderGuard');
 
     // Fraud detection before the payment is authorized: a rejected order never
@@ -214,6 +215,7 @@ server.prepend('PlaceOrder', server.middleware.https, server.middleware.post, cs
                     },
                     customerEmail: order.customerEmail,
                     totalGrossPrice: order.totalGrossPrice.value,
+                    purchaseAmount: Number(ckoHelper.getAmount(order)),
                 },
             });
             this.emit('route:Complete', req, res);
@@ -236,7 +238,24 @@ server.prepend('PlaceOrder', server.middleware.https, server.middleware.post, cs
 
     // 3DS and APMs Redirect
     if (handlePaymentResult.redirectUrl) {
+        var flowCard = null;
+
+        // Checkout.com Flow card form in the payment step: what it needs to pay for the order
+        if (handlePaymentResult.flowSessionUrl && require('*/cartridge/scripts/helpers/flowHelper').isCardDisplay()) {
+            flowCard = {
+                orderNo: order.orderNo,
+                failureUrl: URLUtils.https(
+                    'CKOFlow-HandleFail',
+                    'ref',
+                    order.orderNo,
+                    'ct',
+                    require('*/cartridge/scripts/helpers/flowPaymentHelper').issueCancelToken(order.orderNo)
+                ).toString(),
+            };
+        }
+
         res.json({
+            flowCard: flowCard,
             apm: true,
             error: false,
             continueUrl: handlePaymentResult.redirectUrl,
