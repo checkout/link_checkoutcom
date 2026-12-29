@@ -148,6 +148,17 @@ What is different in this mode:
    `npm run build` compiles `client/default/js/flow.js` to
    `static/default/js/flow.js`, the same way the MB WAY, Bizum and ACH scripts are built.
 
+   To rebuild `Cartridges.zip` after changing anything under `Cartridges/`, commit the
+   changes (including the compiled files) and run this from the repository root:
+
+   ```bash
+   git archive --format=zip -o Cartridges.zip HEAD:Cartridges
+   ```
+
+   The archive is built from the last commit, so uncommitted changes are left out. The
+   cartridge folders sit at its top level, so it can be unzipped directly in the code
+   version's folder over WebDAV.
+
 2. **Import the metadata** in Business Manager
    (_Administration → Site Development → Site Import & Export_).
 
