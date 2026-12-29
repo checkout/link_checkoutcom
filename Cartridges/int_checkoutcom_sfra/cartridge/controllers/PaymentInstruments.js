@@ -148,6 +148,24 @@ server.prepend('SavePayment', csrfProtection.validateAjaxRequest, function(req, 
         var wallet = customer.getProfile().getWallet();
         result.email = customer.getProfile().getEmail();
 
+        var processor = PaymentMgr.getPaymentMethod(dwOrderPaymentInstrument.METHOD_CREDIT_CARD).getPaymentProcessor();
+        var token = HookMgr.callHook(
+            'app.payment.processor.' + processor.ID.toLowerCase(),
+            'createToken',
+            result
+        );
+
+        // A saved card can only be charged by its token: without one it is not saved
+        if (!token || !token.sourceId) {
+            res.json({
+                success: false,
+                error: [require('dw/web/Resource').msg('error.card.information.error', 'creditCard', null)],
+            });
+
+            this.emit('route:Complete', req, res);
+            return;
+        }
+
         Transaction.wrap(function() {
             var paymentInstrument = wallet.createPaymentInstrument(dwOrderPaymentInstrument.METHOD_CREDIT_CARD);
             paymentInstrument.setCreditCardHolder(formInfo.name);
@@ -155,13 +173,6 @@ server.prepend('SavePayment', csrfProtection.validateAjaxRequest, function(req, 
             paymentInstrument.setCreditCardType(formInfo.cardType);
             paymentInstrument.setCreditCardExpirationMonth(formInfo.expirationMonth);
             paymentInstrument.setCreditCardExpirationYear(formInfo.expirationYear);
-
-            var processor = PaymentMgr.getPaymentMethod(dwOrderPaymentInstrument.METHOD_CREDIT_CARD).getPaymentProcessor();
-            var token = HookMgr.callHook(
-                'app.payment.processor.' + processor.ID.toLowerCase(),
-                'createToken',
-                result
-            );
 
             paymentInstrument.setCreditCardToken(token.sourceId);
             paymentInstrument.custom.ckoCreditCardBin = token.bin;

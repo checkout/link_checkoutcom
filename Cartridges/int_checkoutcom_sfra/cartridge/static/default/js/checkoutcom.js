@@ -228,7 +228,8 @@ function getCartesBancaire() {
                 "Content-Type",
                 "application/x-www-form-urlencoded"
               ),
-              xhr.send("cardBin=" + n);
+              // Without the token SFRA logs the shopper out
+              xhr.send("cardBin=" + n + "&csrf_token=" + encodeURIComponent($('input[name="csrf_token"]').val()));
           }
         })(e.replace(/\s/g, "").slice(0, 6));
       } else {

@@ -91,30 +91,12 @@ function handlePayments(order, orderNumber, authorizeKlarna) {
  * @param {Object} billingData - billing information entered by the user
  * @param {dw.order.Basket} currentBasket - The current basket
  * @param {dw.customer.Customer} customer - The current customer
- * @returns {dw.customer.CustomerPaymentInstrument} newly stored payment Instrument
+ * @returns {dw.customer.CustomerPaymentInstrument|null} newly stored payment Instrument, or null when the card has no token
  */
 function savePaymentInstrumentToWallet(billingData, currentBasket, customer) {
     var wallet = customer.getProfile().getWallet();
 
     return Transaction.wrap(function() {
-        var storedPaymentInstrument = wallet.createPaymentInstrument(PaymentInstrument.METHOD_CREDIT_CARD);
-
-        storedPaymentInstrument.setCreditCardHolder(
-            currentBasket.billingAddress.fullName
-        );
-        storedPaymentInstrument.setCreditCardNumber(
-            billingData.paymentInformation.cardNumber.value
-        );
-        storedPaymentInstrument.setCreditCardType(
-            billingData.paymentInformation.cardType.value
-        );
-        storedPaymentInstrument.setCreditCardExpirationMonth(
-            billingData.paymentInformation.expirationMonth.value
-        );
-        storedPaymentInstrument.setCreditCardExpirationYear(
-            billingData.paymentInformation.expirationYear.value
-        );
-
         var processor = PaymentMgr.getPaymentMethod(PaymentInstrument.METHOD_CREDIT_CARD).getPaymentProcessor();
         var token;
         var currentPaymentInstrument = currentBasket.getPaymentInstruments(PaymentInstrument.METHOD_CREDIT_CARD)[0];
@@ -139,6 +121,28 @@ function savePaymentInstrumentToWallet(billingData, currentBasket, customer) {
             );
         }
 
+        // A saved card can only be charged by its token: without one it is not saved
+        if (!token || !token.sourceId) {
+            return null;
+        }
+
+        var storedPaymentInstrument = wallet.createPaymentInstrument(PaymentInstrument.METHOD_CREDIT_CARD);
+
+        storedPaymentInstrument.setCreditCardHolder(
+            currentBasket.billingAddress.fullName
+        );
+        storedPaymentInstrument.setCreditCardNumber(
+            billingData.paymentInformation.cardNumber.value
+        );
+        storedPaymentInstrument.setCreditCardType(
+            billingData.paymentInformation.cardType.value
+        );
+        storedPaymentInstrument.setCreditCardExpirationMonth(
+            billingData.paymentInformation.expirationMonth.value
+        );
+        storedPaymentInstrument.setCreditCardExpirationYear(
+            billingData.paymentInformation.expirationYear.value
+        );
 
         storedPaymentInstrument.setCreditCardToken(token.sourceId);
         storedPaymentInstrument.custom.ckoCreditCardBin = token.bin;

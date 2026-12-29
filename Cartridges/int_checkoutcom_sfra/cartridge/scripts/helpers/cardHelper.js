@@ -164,6 +164,13 @@ var cardHelper = {
             udf5: udf5Metadata,
         };
 
+        // Only when it is set: accounts with a single channel do not need it
+        var processingChannelId = ckoHelper.getValue(constants.CKO_PROCESSING_CHANNEL_ID);
+
+        if (processingChannelId) {
+            chargeData.processing_channel_id = processingChannelId;
+        }
+
         if (ckoHelper.getValue(constants.CKO_AUTO_CAPTURE) === true) {
             chargeData.capture_on = ckoHelper.getCaptureTime();
         }
