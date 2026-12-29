@@ -135,9 +135,9 @@ function launchGooglePay() {
         function getClient() {
             if (paymentsClient === null) {
                 paymentsClient = new google.payments.api.PaymentsClient({
-                    environment: "TEST",
+                    environment: jQuery('[id="ckoGooglePayEnvironment"]').val() === "PRODUCTION" ? "PRODUCTION" : "TEST",
                     merchantInfo: {
-                        merchantName: "Example Merchant",
+                        merchantName: jQuery('[id="ckoGooglePayMerchantName"]').val(),
                         merchantId: jQuery('[id="ckoGooglePayMerchantId"]').val()
                     },
                     paymentDataCallbacks: {
@@ -154,7 +154,7 @@ function launchGooglePay() {
 
             req.allowedPaymentMethods = [paymentMethod];
             req.transactionInfo = buildTransactionInfo();
-            req.merchantInfo = { merchantName: "Example Merchant" };
+            req.merchantInfo = { merchantName: jQuery('[id="ckoGooglePayMerchantName"]').val(), merchantId: jQuery('[id="ckoGooglePayMerchantId"]').val() };
             req.emailRequired = true;
 
             req.callbackIntents = [

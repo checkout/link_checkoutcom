@@ -79,9 +79,9 @@ document.addEventListener(
             return (
               null === p &&
                 (p = new google.payments.api.PaymentsClient({
-                  environment: "TEST",
+                  environment: jQuery('[id="ckoMiniCartGooglePayEnvironment"]').val() === "PRODUCTION" ? "PRODUCTION" : "TEST",
                   merchantInfo: {
-                    merchantName: "Example Merchant",
+                    merchantName: jQuery('[id="ckoMiniCartGooglePayMerchantName"]').val(),
                     merchantId: jQuery(
                       '[id="ckoMiniCartGooglePayMerchantId"]'
                     ).val(),
@@ -99,7 +99,7 @@ document.addEventListener(
             return (
               (e.allowedPaymentMethods = [c]),
               (e.transactionInfo = P()),
-              (e.merchantInfo = { merchantName: "Example Merchant" }),
+              (e.merchantInfo = { merchantName: jQuery('[id="ckoMiniCartGooglePayMerchantName"]').val(), merchantId: jQuery('[id="ckoMiniCartGooglePayMerchantId"]').val() }),
               (e.emailRequired = !0),
               (e.callbackIntents = [
                 "SHIPPING_ADDRESS",
