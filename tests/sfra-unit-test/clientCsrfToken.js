@@ -84,6 +84,21 @@ describe('Browser calls to CSRF protected routes', function() {
             global.location = originals.location;
         });
 
+        it('have the height of the other express buttons, unless the Button Style setting says otherwise', function() {
+            var button = load({});
+            var withConfig = function(config) {
+                global.$ = function() { return { attr: function() { return config; } }; };
+            };
+
+            withConfig(undefined);
+            assert.deepEqual(button.getButtonStyle('pdp'), { height: 45 });
+
+            withConfig(JSON.stringify({ pdp: { color: 'blue' }, cart: { height: 30, shape: 'pill' } }));
+            assert.deepEqual(button.getButtonStyle('pdp'), { height: 45, color: 'blue' });
+            assert.deepEqual(button.getButtonStyle('cart'), { height: 30, shape: 'pill' });
+            assert.deepEqual(button.getButtonStyle('minicart'), { height: 45 });
+        });
+
         it('send a token of the shopper\'s own session, not the one of the cached page', function() {
             var button = load({ error: false, continueUrl: '/confirm' });
             button.createPayPalOrder();

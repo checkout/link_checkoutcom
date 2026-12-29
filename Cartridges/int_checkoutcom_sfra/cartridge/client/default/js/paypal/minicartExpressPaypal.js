@@ -30,7 +30,7 @@ function miniCartPayPalSDK() {
         paypal_sdk.Buttons({
             createOrder: createOrder,
             onApprove: onApprove,
-            style: $('.paypal-dynamic-button-block').attr('data-paypal-button-config') ? JSON.parse($('.paypal-dynamic-button-block').attr('data-paypal-button-config')).minicart : '',
+            style: expressPaypal.getButtonStyle('minicart'),
         }).render('#paypal-button-container-minicart');
     }
 }

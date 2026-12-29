@@ -91,7 +91,7 @@ function renderPayPalButtons() {
             createOrder: createOrder,
             onApprove: onApprove,
             onCancel: onCancel,
-            style: $('.paypal-dynamic-button-block').attr('data-paypal-button-config') ? JSON.parse($('.paypal-dynamic-button-block').attr('data-paypal-button-config')).pdp : '',
+            style: expressPaypal.getButtonStyle('pdp'),
         }).render('#paypal-button-container');
     }
 }

@@ -148,6 +148,18 @@ function createOrder() {
 }
 
 /**
+ * The style of an express button: the merchant's Button Style setting, at the height
+ * of the other express buttons (expressButtons.css) when it sets none
+ * @param {string} page - pdp, cart or minicart
+ * @returns {Object} The style for PayPal
+ */
+function getButtonStyle(page) {
+    var config = $('.paypal-dynamic-button-block').attr('data-paypal-button-config');
+
+    return Object.assign({ height: 45 }, config ? JSON.parse(config)[page] : null);
+}
+
+/**
  * Render PayPal Button on load in cart
  */
 function renderPayPalButtons() {
@@ -156,7 +168,7 @@ function renderPayPalButtons() {
         paypal_sdk.Buttons({
             createOrder: createOrder,
             onApprove: onApprove,
-            style: $('.paypal-dynamic-button-block').attr('data-paypal-button-config') ? JSON.parse($('.paypal-dynamic-button-block').attr('data-paypal-button-config')).cart : '',
+            style: getButtonStyle('cart'),
         }).render('#paypal-button-container-cart');
     }
 }
@@ -165,6 +177,7 @@ renderPayPalButtons();
 
 module.exports = {
     getCsrfToken: getCsrfToken,
+    getButtonStyle: getButtonStyle,
     createPayPalOrder: createPayPalOrder,
     onApprovePayPalOrder: onApprovePayPalOrder,
     showError: showError,
