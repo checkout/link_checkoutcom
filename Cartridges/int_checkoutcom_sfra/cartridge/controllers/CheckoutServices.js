@@ -166,6 +166,7 @@ server.prepend('PlaceOrder', server.middleware.https, server.middleware.post, cs
         return;
     }
 
+    var ckoHelper = require('*/cartridge/scripts/helpers/ckoHelper');
     var orderGuard = require('*/cartridge/scripts/helpers/orderGuard');
 
     // Fraud detection before the payment is authorized: a rejected order never
@@ -214,6 +215,7 @@ server.prepend('PlaceOrder', server.middleware.https, server.middleware.post, cs
                     },
                     customerEmail: order.customerEmail,
                     totalGrossPrice: order.totalGrossPrice.value,
+                    purchaseAmount: Number(ckoHelper.getAmount(order)),
                 },
             });
             this.emit('route:Complete', req, res);

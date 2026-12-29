@@ -21,6 +21,20 @@ var ckoHelperFake = withSiteMarker({
     getFormattedPrice: function(value) { return String(Math.round(Number(value) * 100)); },
 });
 
+var realCkoHelper = proxyquire(CARTRIDGE + '/scripts/helpers/ckoHelper', {
+    'dw/system/Transaction': {},
+    'dw/order/OrderMgr': {},
+    'dw/order/BasketMgr': {},
+    'dw/system/Logger': log,
+    'dw/object/SystemObjectMgr': {},
+    'dw/web/Resource': {},
+    'dw/system/Site': {},
+    'dw/util/Locale': {},
+    '*/cartridge/config/ckoCurrencyConfig': {},
+    '*/cartridge/config/constants': constants,
+    '*/cartridge/scripts/helpers/sensitiveDataHelper.js': {},
+});
+
 /**
  * @returns {Object} The real orderGuard, over the ckoHelper fake
  */
@@ -163,11 +177,13 @@ describe('APM: only an enabled APM for the currency and country; a pending one i
 
     it('a pending payment without a redirect is placed awaiting payment; a declined one is an error', function() {
         var pending = apmHelper.handleResponse({ id: 'pay_1', status: 'Pending' }, '00001');
+        var unapproved = apmHelper.handleResponse({ id: 'pay_1', status: 'Pending', approved: false }, '00001');
         var declined = apmHelper.handleResponse({ id: 'pay_1', status: 'Declined', approved: false }, '00001');
         var captured = apmHelper.handleResponse({ id: 'pay_1', status: 'Captured', approved: true }, '00001');
         var redirect = apmHelper.handleResponse({ id: 'pay_1', status: 'Pending', _links: { redirect: { href: 'https://pay' } } }, '00001');
 
         assert.deepEqual([pending.error, pending.awaitingPayment], [false, true]);
+        assert.deepEqual([unapproved.error, unapproved.awaitingPayment], [false, true]);
         assert.isTrue(declined.error);
         assert.deepEqual([captured.error, !!captured.awaitingPayment], [false, false]);
         assert.deepEqual([redirect.error, redirect.redirectUrl, !!redirect.awaitingPayment], [false, 'https://pay', false]);
@@ -197,7 +213,7 @@ describe('Klarna: the payment must pay the order; OnApprove acts only on a Klarn
                 log: function() {},
                 _: function(key) { return key; },
                 paymentResponseValidation: function(response) { return !!response && !!response.reference; },
-                gatewayClientRequest: function(service) { return service.indexOf('verify') !== -1 ? readBack : { id: 'pay_1', reference: '00001' }; },
+                gatewayClientRequest: function(service) { return service.indexOf('verify') !== -1 ? readBack : { id: 'pay_1', status: 'Pending' }; }, // the documented response: no reference
             }, ckoHelperFake),
             '*/cartridge/scripts/helpers/orderGuard': Object.assign({}, orderGuard, { reversePayment: reversePayment }),
             '*/cartridge/config/constants': constants,
@@ -210,6 +226,31 @@ describe('Klarna: the payment must pay the order; OnApprove acts only on a Klarn
         var run = authorize({ id: 'pay_1', reference: '00001', approved: true, status: 'Authorized', amount: 4500, currency: 'EUR' }, makeOrder());
 
         assert.isFalse(run.result.error);
+    });
+
+    it('accepts a payment still pending, which its order then waits for', function() {
+        var pending = { id: 'pay_1', reference: '00001', approved: false, status: 'Pending', amount: 4500, currency: 'EUR' };
+        var run = authorize(pending, makeOrder());
+
+        assert.isFalse(run.result.error);
+        assert.isTrue(run.result.awaitingPayment);
+        assert.isFalse(run.reversePayment.called);
+
+        assert.isTrue(authorize(Object.assign({}, pending, { amount: 100 }), makeOrder()).result.error);
+        assert.isTrue(authorize(Object.assign({}, pending, { status: 'Declined' }), makeOrder()).result.error);
+    });
+
+    it('the processor passes on that the order waits for its payment', function() {
+        var processor = proxyquire(CARTRIDGE + '/scripts/hooks/payment/processor/CHECKOUTCOM_KLARNA', {
+            'dw/order/OrderMgr': { getOrder: function() { return makeOrder(); } },
+            'dw/system/Transaction': { wrap: function(fn) { fn(); } },
+            '*/cartridge/scripts/helpers/ckoHelper': {},
+            '*/cartridge/scripts/helpers/klarnaHelper': { handleRequest: function() { return { error: false, transactionID: 'pay_1', awaitingPayment: true }; } },
+            '*/cartridge/config/constants': constants,
+        });
+        var instrument = { custom: {}, paymentTransaction: { setPaymentProcessor: function() {}, setTransactionID: function() {} } };
+
+        assert.isTrue(processor.Authorize('00001', instrument, 'CHECKOUTCOM_KLARNA').awaitingPayment);
     });
 
     it('refuses, and releases, a payment in another currency for the same amount', function() {
@@ -229,6 +270,43 @@ describe('Klarna: the payment must pay the order; OnApprove acts only on a Klarn
         } finally {
             ckoHelperFake.getAmount = helper.getAmount;
         }
+    });
+
+    it('CreateContext sends whole minor units, which add up to the order total', function() {
+        var routes = {};
+        var sent = null;
+        var basket = {
+            getCurrencyCode: function() { return 'EUR'; },
+            totalGrossPrice: { value: 19.99 },
+            billingAddress: { countryCode: { value: 'DE' } },
+            allProductLineItems: { toArray: function() { return [{ quantity: { value: 3 }, proratedPrice: { value: 14.99 }, productName: 'Shirt', getUUID: function() { return 'u1'; } }]; } },
+        };
+
+        proxyquire(CARTRIDGE + '/controllers/CKOKlarna', {
+            server: {
+                get: function() {},
+                post: function(name) { routes[name] = arguments[arguments.length - 1]; },
+                middleware: { https: function() {} },
+                exports: function() { return routes; },
+            },
+            'dw/order/BasketMgr': { getCurrentBasket: function() { return basket; } },
+            'dw/system/Logger': log,
+            'dw/system/Site': { getCurrent: function() { return { getCustomPreferenceValue: function() { return 'pc_1'; } }; } },
+            'dw/web/Resource': { msg: function(key) { return key; } },
+            '*/cartridge/scripts/helpers/ckoHelper': Object.assign({
+                getValue: function() { return 'sandbox'; },
+                getContextItems: realCkoHelper.getContextItems,
+                createContext: function(service, data) { sent = data; return { status: 'OK', object: { id: 'pct_1' } }; },
+            }, ckoHelperFake),
+            '*/cartridge/scripts/helpers/orderGuard': {},
+            '*/cartridge/scripts/middleware/csrf': {},
+            '*/cartridge/config/constants': constants,
+        });
+        routes.CreateContext({ form: {} }, { json: function() {}, setStatusCode: function() {} }, function() {});
+
+        assert.strictEqual(sent.amount, 1999);
+        assert.strictEqual(sent.items[0].unit_price, 499);
+        assert.strictEqual(sent.items[0].total_amount + sent.processing.shipping_amount, 1999);
     });
 
     it('OnApprove refuses the shopper\'s own order when it is not paid with Klarna, without authorizing it', function() {

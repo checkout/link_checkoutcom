@@ -660,6 +660,50 @@ var ckoHelper = {
     },
 
     /**
+     * The basket's products for a payment context (PayPal, Klarna), in minor units.
+     * They never add up to more than the amount: what rounding leaves over is for the
+     * caller to add to the shipping amount, which must not be negative.
+     * @param {dw.order.Basket} basket The basket
+     * @param {number} amount The payment amount, in minor units
+     * @param {boolean} addTax Add the tax to prices that do not include it
+     * @returns {Array} The products: lineItem, name, unitPrice, quantity
+     */
+    getContextItems: function(basket, amount, addTax) {
+        var self = this;
+        var currencyCode = basket.getCurrencyCode();
+        var subTotal = 0;
+        var items = [];
+
+        basket.allProductLineItems.toArray().forEach(function(lineItem) {
+            var quantity = lineItem.quantity.value;
+            var linePrice = lineItem.proratedPrice.value;
+            if (addTax) {
+                linePrice += linePrice * lineItem.getTaxRate();
+            }
+
+            // Rounded down: a unit price rounded up is multiplied by the quantity
+            var lineAmount = Number(self.getFormattedPrice(linePrice.toFixed(2), currencyCode));
+            var unitPrice = Math.floor(lineAmount / quantity);
+
+            // Option products can be free, and a unit price of zero is refused
+            if (unitPrice > 0) {
+                subTotal += unitPrice * quantity;
+                items.push({ lineItem: lineItem, name: lineItem.productName, unitPrice: unitPrice, quantity: quantity });
+            }
+        });
+
+        // Tax rounded per line can still exceed the order's own total by a few units
+        items.forEach(function(item) {
+            while (subTotal > amount && item.unitPrice > 1) {
+                item.unitPrice -= 1; // eslint-disable-line no-param-reassign
+                subTotal -= item.quantity;
+            }
+        });
+
+        return items;
+    },
+
+    /**
      * Get the Checkout.com orders.
      * @param {string} orderNo The order number
      * @returns {Array} The list of orders
@@ -809,7 +853,20 @@ var ckoHelper = {
      * @returns {boolean} Is redirection needed
      */
     redirectPaymentSuccess: function(gatewayResponse) {
-        if (!gatewayResponse || gatewayResponse.approved === false) {
+        if (!gatewayResponse) {
+            return false;
+        }
+
+        // Vouchers (OXXO, Boleto, Multibanco) and Alipay are pending until the
+        // shopper pays. A voucher not approved yet is not a declined one
+        var type = gatewayResponse.source ? gatewayResponse.source.type : null;
+
+        if (gatewayResponse.status === 'Pending') {
+            return ['oxxo', 'boleto', 'multibanco'].indexOf(type) !== -1
+                || (type === 'alipay' && gatewayResponse.approved !== false);
+        }
+
+        if (gatewayResponse.approved === false) {
             return false;
         }
 
@@ -825,22 +882,9 @@ var ckoHelper = {
           || gatewayResponse.actions[0].response_code === '10200');
         }
 
-        if (Object.prototype.hasOwnProperty.call(gatewayResponse, 'source') && gatewayResponse.source) {
-            var type = gatewayResponse.source.type;
-
-            // Tabby and Bancontact are paid once authorized or captured, never on a
-            // decline, a cancellation or an expired session
-            if (type === 'tabby' || type === 'bancontact') {
-                return ['Authorized', 'Captured', 'Partially Captured'].indexOf(gatewayResponse.status) !== -1;
-            }
-
-            // Vouchers (OXXO, Boleto) and Alipay are pending until the shopper pays
-            if (type === 'alipay' || type === 'oxxo' || type === 'boleto') {
-                return ['Pending', 'Authorized', 'Captured', 'Partially Captured'].indexOf(gatewayResponse.status) !== -1;
-            }
-        }
-
-        return false;
+        // Checkout.com does not always list the actions (iDEAL, Tabby, Bancontact):
+        // the status alone tells whether the payment is paid
+        return paid;
     },
 
     /**

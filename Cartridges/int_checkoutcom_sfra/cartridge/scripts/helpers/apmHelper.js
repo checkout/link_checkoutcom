@@ -130,8 +130,9 @@ var apmHelper = {
             } else if (isResContainRedirectLinks) {
                 result.redirectUrl = gatewayResponse._links.redirect.href;
             } else if (gatewayResponse.status) {
-                // No redirect: the response is the payment's outcome
-                if (gatewayResponse.approved === false || ['Authorized', 'Captured', 'Partially Captured', 'Paid', 'Pending'].indexOf(gatewayResponse.status) === -1) {
+                // No redirect: the response is the payment's outcome. A pending
+                // payment is not approved yet: that is not a decline
+                if ((gatewayResponse.approved === false && gatewayResponse.status !== 'Pending') || ['Authorized', 'Captured', 'Partially Captured', 'Paid', 'Pending'].indexOf(gatewayResponse.status) === -1) {
                     result.error = true;
                 } else if (gatewayResponse.status === 'Pending') {
                     // Fawry, Benefit Pay, vouchers: not paid yet. The order is placed

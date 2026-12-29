@@ -87,6 +87,13 @@ server.prepend(
         );
         var passwordForm;
 
+        // Placed with a payment not confirmed yet (a bank payment): the page says so
+        var paymentPending = order.getExportStatus().getValue() === order.EXPORT_STATUS_NOTEXPORTED
+            && order.getPaymentStatus().getValue() === order.PAYMENT_STATUS_NOTPAID
+            && order.getPaymentInstruments().toArray().some(function(instrument) {
+                return instrument.getPaymentMethod().indexOf('CHECKOUTCOM_') === 0;
+            });
+
         var reportingURLs = reportingUrlsHelper.getOrderReportingURLs(order);
 
         if (!req.currentCustomer.profile) {
@@ -98,6 +105,7 @@ server.prepend(
                 passwordForm: passwordForm,
                 reportingURLs: reportingURLs,
                 orderUUID: order.getUUID(),
+                ckoPaymentPending: paymentPending,
             });
         } else {
             res.render('checkout/confirmation/confirmation', {
@@ -105,6 +113,7 @@ server.prepend(
                 returningCustomer: true,
                 reportingURLs: reportingURLs,
                 orderUUID: order.getUUID(),
+                ckoPaymentPending: paymentPending,
             });
         }
         req.session.raw.custom.orderID = req.querystring.ID; // eslint-disable-line no-param-reassign

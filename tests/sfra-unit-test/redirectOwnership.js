@@ -188,6 +188,71 @@ describe('CKOMain redirect ownership', function() {
         assert.isTrue(paymentHelper.getConfirmationPageRedirect.calledOnce);
     });
 
+    it('places a Tamara or Alipay+ order whose payment is authorized, unless it is not approved', function() {
+        payment.status = 'Authorized';
+        payment.approved = false;
+        ckoHelper.redirectPaymentSuccess = function() { throw new Error('not used for these methods'); };
+        order.getPaymentInstruments = function(method) { return method === constants.CKO_TAMARA_PAYMENTINSTRUMENT ? [{}] : []; };
+
+        routes.HandleReturn(request('victim'), {}, function() {});
+        assert.isFalse(orderGuard.placeOrder.called);
+
+        payment.approved = true;
+        routes.HandleReturn(request('victim'), {}, function() {});
+        assert.isTrue(orderGuard.placeOrder.calledOnce);
+    });
+
+    describe('a bank payment still pending when the shopper is back', function() {
+        var back = function(route, customer, withSession) {
+            var querystring = { ref: 'ORDER-1', rt: 'rt-ORDER-1' };
+
+            if (withSession !== false) {
+                querystring['cko-session-id'] = SESSION_ID;
+            }
+            routes[route]({ querystring: querystring, currentCustomer: { raw: { ID: customer || 'victim' } } }, {}, function() {});
+        };
+
+        beforeEach(function() {
+            payment.status = 'Pending';
+            payment.approved = false;
+            order.getPaymentInstruments = function(method) { return !method || method === 'CHECKOUTCOM_APM' ? [{ getPaymentMethod: function() { return 'CHECKOUTCOM_APM'; } }] : []; };
+        });
+
+        it('places the order, waiting for its payment, on the success URL', function() {
+            back('HandleReturn');
+
+            assert.isTrue(orderGuard.placeOrder.calledOnce);
+            assert.isTrue(orderGuard.placeOrder.firstCall.args[2].awaitingPayment);
+            assert.isTrue(paymentHelper.getConfirmationPageRedirect.calledOnce);
+            assert.isFalse(orderGuard.failOrder.called);
+        });
+
+        it('fails the order on the failure URL', function() {
+            back('HandleFail');
+
+            assert.isFalse(orderGuard.placeOrder.called);
+            assert.isTrue(orderGuard.failOrder.calledOnce);
+        });
+
+        it('places nothing without a cko-session-id, for another amount, or once declined', function() {
+            back('HandleReturn', 'victim', false);
+            payment.amount = 100;
+            back('HandleReturn');
+            payment.amount = 4500;
+            payment.status = 'Declined';
+            back('HandleReturn');
+
+            assert.isFalse(orderGuard.placeOrder.called);
+        });
+
+        it('places nothing for a card payment', function() {
+            order.getPaymentInstruments = function(method) { return method ? [] : [{ getPaymentMethod: function() { return 'CREDIT_CARD'; } }]; };
+            back('HandleReturn');
+
+            assert.isFalse(orderGuard.placeOrder.called);
+        });
+    });
+
     it('does not place an order for a payment of another amount or currency', function() {
         payment.status = 'Captured';
         payment.amount = 100;
@@ -337,6 +402,24 @@ describe('ckoHelper.redirectPaymentSuccess', function() {
             assert.isFalse(ckoHelper.redirectPaymentSuccess({ source: { type: type }, status: 'Pending' }));
             assert.isFalse(ckoHelper.redirectPaymentSuccess({ source: { type: type }, status: 'Expired' }));
         });
+    });
+
+    it('counts a paid payment whose actions are not listed (iDEAL, EPS, P24), never one not paid', function() {
+        ['ideal', 'eps', 'p24', 'knet'].forEach(function(type) {
+            assert.isTrue(ckoHelper.redirectPaymentSuccess({ source: { type: type }, status: 'Captured', approved: true }), type);
+            ['Pending', 'Declined', 'Voided', 'Refunded', 'Expired', 'Canceled'].forEach(function(status) {
+                assert.isFalse(ckoHelper.redirectPaymentSuccess({ source: { type: type }, status: status }), type + ' ' + status);
+            });
+            assert.isFalse(ckoHelper.redirectPaymentSuccess({ source: { type: type }, status: 'Captured', approved: false }), type + ' not approved');
+        });
+    });
+
+    it('counts a pending voucher that is not approved yet, but not an Alipay payment', function() {
+        ['oxxo', 'boleto', 'multibanco'].forEach(function(type) {
+            assert.isTrue(ckoHelper.redirectPaymentSuccess({ source: { type: type }, status: 'Pending', approved: false }), type);
+        });
+        assert.isTrue(ckoHelper.redirectPaymentSuccess({ source: { type: 'alipay' }, status: 'Pending' }));
+        assert.isFalse(ckoHelper.redirectPaymentSuccess({ source: { type: 'alipay' }, status: 'Pending', approved: false }));
     });
 
     it('counts a pending voucher as a success, never a declined or expired one', function() {

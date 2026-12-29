@@ -22,4 +22,7 @@
 <div class="summary-details">
     <span class="summary-section-label payment-info-label">${Resource.msg('label.order.payment.info', 'confirmation', null)}</span><br/>
     <isinclude template="checkout/billing/paymentOptions/paymentOptionsSummary" />
+    <isif condition="${pdict.ckoPaymentPending === true}">
+        <div class="alert alert-info cko-payment-pending" role="status">${Resource.msg('cko.payment.pending', 'cko', null)}</div>
+    </isif>
 </div>

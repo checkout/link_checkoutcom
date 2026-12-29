@@ -848,6 +848,45 @@ describe('Webhooks: stale and out-of-order events (eventsHelper)', function() {
         assert.equal(order.exportStatus, ORDER.EXPORT_STATUS_READY);
     });
 
+    it('an order placed as pending is exported when its payment was confirmed just before', function() {
+        var place = function(gateway) {
+            var order = makeOrder({ instruments: [{ method: 'CHECKOUTCOM_APM', transactionID: 'pay_1' }] });
+
+            loadGuard(fakes({ '00001': order }, { gateway: gateway })).placeOrder(order, null, { awaitingPayment: true, payment: { id: 'pay_1', status: 'Pending' } });
+            assert.equal(order.status, ORDER.ORDER_STATUS_NEW);
+
+            return order.exportStatus;
+        };
+
+        assert.equal(place(paid('pay_1')), ORDER.EXPORT_STATUS_READY);
+        assert.equal(place(paid('pay_1', 'Pending')), ORDER.EXPORT_STATUS_NOTEXPORTED);
+        assert.equal(place(function() { return null; }), ORDER.EXPORT_STATUS_NOTEXPORTED);
+    });
+
+    it('a payment that goes through after its order failed is given back, once', function() {
+        var run = function(status, type, reference) {
+            var order = makeOrder({ status: ORDER.ORDER_STATUS_FAILED, instruments: [{ method: 'CHECKOUTCOM_APM', transactionID: 'pay_1' }] });
+            var env = fakes({ '00001': order }, {
+                gateway: function(service) {
+                    return service.indexOf('cko.transaction') === 0 ? { action_id: 'act_2' } : Object.assign(paid('pay_1', status)(), { reference: reference || '00001' });
+                },
+            });
+
+            loadEvents(env).settleAwaitingOrder(hook(type, 'pay_1'));
+
+            return {
+                notes: order.notes.length,
+                actions: env.calls.gateway.map(function(call) { return call.serviceId; }).filter(function(id) { return id.indexOf('cko.transaction') === 0; }),
+            };
+        };
+
+        assert.deepEqual(run('Captured', 'payment_captured'), { notes: 1, actions: ['cko.transaction.refund.sandbox.service'] });
+        assert.deepEqual(run('Authorized', 'payment_approved'), { notes: 1, actions: ['cko.transaction.void.sandbox.service'] });
+        assert.deepEqual(run('Refunded', 'payment_captured'), { notes: 0, actions: [] });
+        assert.deepEqual(run('Declined', 'payment_declined'), { notes: 0, actions: [] });
+        assert.deepEqual(run('Captured', 'payment_captured', '00002'), { notes: 0, actions: [] });
+    });
+
     it('an expired pending payment cancels its order, which is never exported', function() {
         var order = awaiting();
         var env = fakes({ '00001': order });
