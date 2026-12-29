@@ -103,7 +103,7 @@ What is different in this mode:
 - **Reloading the page** clears the card. On the review step, or when the card form could not
   be loaded, placing the order shows Flow below the payment summary, as in the `inline` mode.
 - **Level 2 data** (`processing.*`) is not sent: Checkout.com does not accept it when a
-  session is submitted, and the order does not exist when it is created. Items keep theirs.
+  session is submitted, and the order does not exist when it is created.
 
 ### Storefront style
 
@@ -370,11 +370,14 @@ button, and in the order summary as its own line, with the total including it.
   | Field | Sent | From |
   | --- | --- | --- |
   | `processing.order_id` | With the payment session (the order exists when it is created) and Business Manager captures of card payments | The order number, up to 15 characters |
-  | `processing.tax_amount`, `processing.shipping_amount` | With the payment session, and a Business Manager capture of the whole order for a card payment | The order's tax and shipping totals |
-  | `items[].tax_amount` | Net taxation only (item prices exclude tax) | Each product line's tax |
+  | `processing.tax_amount`, `processing.shipping_amount` | With the payment session when *Send Level 3 Data* is on, and a Business Manager capture of the whole order for a card payment | The order's tax and shipping totals |
+  | `items[].tax_amount` | When *Send Level 3 Data* is on | Each product line's tax |
   | `items[].unit_of_measure` | When the product has one | The product's **Unit** in the catalog, as a measure code such as `EACH`, `KILO` or `LITR`; other values are left out |
 
   The data is on the session, so payments captured at once (*Auto capture*, with no *Auto capture time*) carry it.
+  The session is shared by every method Flow offers. Klarna refuses a tax total that the items
+  don't carry (`tax_amount_invalid`), and payment sessions accept no tax rate per item, so the
+  tax and shipping totals are left out unless *Send Level 3 Data* is on.
   A partial capture sends the order number only, because the order's tax and shipping
   wouldn't be true for part of it. Captures of other methods (Klarna, PayPal, APMs) send no
   Level 2 data.

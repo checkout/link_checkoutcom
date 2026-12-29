@@ -243,7 +243,7 @@ describe('Flow surcharge: submit', function() {
 
         assert.equal(sum(env.flow.getItems(order)), 5000);
         assert.equal(env.flow.getSurchargeMinor(order), 140);
-        assert.equal(env.flow.getLevelTwoProcessing(order).shipping_amount, 500);
+        assert.notProperty(env.flow.getLevelTwoProcessing(order), 'shipping_amount');
         assert.equal(env.flow.getSurchargeNotice(order), 'GBP 1.40 / GBP 51.40');
         assert.deepEqual(env.flow.getSurchargeSummary(order), {
             label: 'cko.flow.surcharge.label',

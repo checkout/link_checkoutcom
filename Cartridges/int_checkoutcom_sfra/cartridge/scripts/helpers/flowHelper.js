@@ -181,13 +181,12 @@ var flowHelper = {
      * total_amount/reference/type shape matches the one the Sequra and Tabby
      * helpers already send to the gateway.
      *
-     * Visa and Mastercard Level 3 data is added when the order has it: each
-     * product line's tax_amount under net taxation (where total_amount excludes
-     * tax) and unit_of_measure from the product's sales unit. The item amounts
-     * are unchanged, so the items still add up to the session amount.
+     * unit_of_measure is added when the product has a sales unit. No tax_amount:
+     * Klarna refuses item taxes it cannot reconcile, and this endpoint takes no tax_rate.
      *
-     * With full Level 3 data (isLevelThreeEnabled) the items are the products only:
-     * the schemes add processing.tax_amount and processing.shipping_amount to them.
+     * With full Level 3 data (isLevelThreeEnabled) the items are the products only,
+     * each with its tax_amount: the schemes add processing.tax_amount and
+     * processing.shipping_amount to them.
      * @param {dw.order.Order} order The order instance
      * @param {boolean} [withSurcharge] Add the order's commercial card surcharge as an item
      * @param {boolean} [withoutProcessing] The session has no processing data (card form in
@@ -200,7 +199,6 @@ var flowHelper = {
         var currency = order.getCurrencyCode();
         var items = [];
         var iterator = order.getProductLineItems().iterator();
-        var isNet = TaxMgr.getTaxationPolicy() === TaxMgr.TAX_POLICY_NET;
 
         while (iterator.hasNext()) {
             var lineItem = iterator.next();
@@ -224,7 +222,7 @@ var flowHelper = {
                 reference: lineItem.getProductID(),
                 type: 'physical',
             };
-            var lineTax = isNet ? this.getLineTax(lineItem, proratedPrice) : null;
+            var lineTax = levelThree ? this.getLineTax(lineItem, proratedPrice) : null;
             var product = lineItem.getProduct();
             var unit = product ? this.getUnitOfMeasure(product.getUnit()) : null;
 
@@ -365,8 +363,10 @@ var flowHelper = {
 
     /**
      * Visa and Mastercard Level 2 data for the session: the order number (the
-     * order exists when the session is created), and the order's tax and
-     * shipping totals. Sent on the session so payments captured at once carry it.
+     * order exists when the session is created) and, with Level 3 data on, the
+     * order's tax and shipping totals. Sent on the session so payments captured at
+     * once carry it. The totals are left out otherwise: the session is also Klarna's,
+     * which refuses an order tax the items do not carry (tax_amount_invalid).
      * @param {dw.order.Order} order The order instance
      * @returns {Object|null} processing.order_id, tax_amount, shipping_amount and, for Level 3, duty_amount
      */
@@ -385,15 +385,15 @@ var flowHelper = {
             processing.order_id = String(order.getOrderNo());
         }
 
-        if (tax !== null) {
-            processing.tax_amount = tax;
-        }
-
-        if (shipping !== null) {
-            processing.shipping_amount = shipping;
-        }
-
         if (this.isLevelThreeEnabled()) {
+            if (tax !== null) {
+                processing.tax_amount = tax;
+            }
+
+            if (shipping !== null) {
+                processing.shipping_amount = shipping;
+            }
+
             // Required by Level 3; B2C Commerce charges no import or export duty
             processing.duty_amount = 0;
         }

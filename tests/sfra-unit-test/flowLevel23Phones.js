@@ -130,23 +130,29 @@ describe('Flow session (SFRA): phones', function() {
 });
 
 describe('Flow session (SFRA): Level 2 / Level 3 data', function() {
-    it('sends order_id, tax_amount and shipping_amount on the session, so auto-captured payments carry them', function() {
-        var request = loadFlowHelper({ taxPolicy: 1 }).getSessionRequest(makeOrder({ orderNo: '00000123' }));
+    it('sends no tax or shipping totals without Level 3 data: Klarna refuses a tax the items do not carry', function() {
+        [0, 1].forEach(function(taxPolicy) {
+            var request = loadFlowHelper({ taxPolicy: taxPolicy }).getSessionRequest(makeOrder({ orderNo: '00000123' }));
 
-        assert.deepEqual(request.processing, { order_id: '00000123', tax_amount: 800, shipping_amount: 500 });
+            assert.deepEqual(request.processing, { order_id: '00000123' });
+            request.items.forEach(function(item) { assert.notProperty(item, 'tax_amount'); });
+        });
+    });
+
+    it('sends no processing data at all when there is none', function() {
+        assert.notProperty(loadFlowHelper({ taxPolicy: 0 }).getSessionRequest(makeOrder({ orderNo: 'ORDER-0000000000001' })), 'processing');
     });
 
     it('leaves out an order number longer than 15 characters', function() {
-        var processing = loadFlowHelper({ taxPolicy: 1 }).getLevelTwoProcessing(makeOrder({ orderNo: 'ORDER-0000000000001' }));
+        var processing = loadFlowHelper({ taxPolicy: 1, prefs: { ckoFlowLevelThreeEnabled: true } }).getLevelTwoProcessing(makeOrder({ orderNo: 'ORDER-0000000000001' }));
 
         assert.notProperty(processing, 'order_id');
         assert.equal(processing.tax_amount, 800);
     });
 
-    it('net taxation: product lines carry their tax and unit of measure; the items still add up', function() {
+    it('net taxation: tax is an item of its own, never on the product lines too; the items add up', function() {
         var items = loadFlowHelper({ taxPolicy: 1 }).getItems(makeOrder({ unit: 'each' }));
 
-        assert.equal(items[0].tax_amount, 800);
         assert.equal(items[0].unit_of_measure, 'EACH');
         assert.equal(items.reduce(function(sum, item) { return sum + item.total_amount; }, 0), 4000 + 500 + 800);
     });
@@ -158,13 +164,12 @@ describe('Flow session (SFRA): Level 2 / Level 3 data', function() {
         assert.notProperty(item, 'unit_of_measure');
     });
 
-    it('whole-order discount: the items are what is left to pay, and so is their tax', function() {
-        // 10% off the order: 40.00 becomes 36.00, and its tax 7.20
+    it('whole-order discount: the items are what is left to pay', function() {
+        // 10% off the order: 40.00 becomes 36.00
         var items = loadFlowHelper({ taxPolicy: 1 }).getItems(makeOrder({ prorated: 36 }));
 
         assert.equal(items[0].total_amount, 3600);
         assert.equal(items[0].unit_price, 1800);
-        assert.equal(items[0].tax_amount, 720);
     });
 
     describe('full Level 3 data', function() {
