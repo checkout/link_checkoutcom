@@ -44,6 +44,7 @@ function collection(items) {
 function makeOrder() {
     var lines = [{
         getQuantityValue: function() { return 1; },
+        getProratedPrice: function() { return money(45); },
         getAdjustedPrice: function() { return money(45); },
         getPriceValue: function() { return 45; },
         getProductName: function() { return 'Shirt'; },
@@ -90,7 +91,7 @@ function makeOrder() {
  * @returns {Object} The helpers, and the submit service's calls
  */
 function load(prefs, serviceResponse) {
-    var values = { ckoFlowSurchargeEnabled: prefs.enabled, ckoFlowSurchargeAmount: prefs.amount, ckoFlowDisplayMode: prefs.mode, ckoFlowEnabled: true };
+    var values = { ckoFlowSurchargeEnabled: prefs.enabled, ckoFlowSurchargeAmount: prefs.amount, ckoFlowDisplayMode: prefs.mode, ckoFlowEnabled: true, ckoFlowMatchStorefront: prefs.match, ckoFlowPaymentMethods: prefs.methods };
     var ckoHelper = {
         getValue: function(id) { return values[id]; },
         getCkoFormatedValue: function(currency) { return currency === 'JPY' ? 1 : 100; },
@@ -386,6 +387,15 @@ describe('Flow card form in the payment step: server', function() {
         assert.isFalse(request.risk.enabled);
     });
 
+    it('adds the redirect methods the merchant listed, and no method that needs the form or its own button', function() {
+        var methods = function(list) { return load({ methods: list }).flow.getCardDisplayMethods(); };
+
+        assert.deepEqual(methods('card, ideal,bancontact'), ['card', 'ideal', 'bancontact']);
+        assert.deepEqual(methods('ideal'), ['card', 'ideal']);
+        assert.deepEqual(methods('card,applepay,googlepay,paypal,klarna,blik,wechatpay'), ['card']);
+        assert.deepEqual(methods(''), ['card']);
+    });
+
     it('sends the shopper\'s email and phone, which Remember Me needs', function() {
         var env = loadCard('card');
         var basket = makeBasket(address('GB', '020 7946 0000'), address('FR', '01 23 45 67 89'));
@@ -555,6 +565,17 @@ describe('Flow surcharge: storefront callbacks', function() {
         assert.equal(notice.textContent, '');
     });
 
+    it('hides the surcharge while another method is chosen, and shows it again for the card', function() {
+        start('/submit');
+        options.onChange({ selectedType: 'card' });
+        assert.isNull(notice);
+        options.onCardBinChanged({}, { bin: '42424242', card_category: 'COMMERCIAL' });
+        options.onChange({ selectedType: 'ideal' });
+        assert.equal(notice.textContent, '');
+        options.onChange({ selectedType: 'card' });
+        assert.equal(notice.textContent, 'Surcharge');
+    });
+
     it('sends the category of the card submitted, and returns the Checkout.com response unmodified', function() {
         start('/submit');
         options.onCardBinChanged({}, { bin: '424242', card_category: 'Commercial' });
@@ -583,5 +604,11 @@ describe('Flow surcharge: storefront callbacks', function() {
             assert.isNull(result);
             assert.equal(global.window.location.href, '/unverified');
         });
+    });
+
+    it('matches the storefront style unless the merchant turned it off', function() {
+        assert.isTrue(load({ match: true }).flow.isStorefrontMatched());
+        assert.isTrue(load({ match: null }).flow.isStorefrontMatched());
+        assert.isFalse(load({ match: false }).flow.isStorefrontMatched());
     });
 });

@@ -38,6 +38,7 @@ function readConfig() {
         environment: data.environment,
         locale: data.locale,
         appearance: data.appearance,
+        matchStorefront: data.matchStorefront,
         paymentSession: data.paymentSession,
         orderNo: data.orderNo,
         completeUrl: data.completeUrl,

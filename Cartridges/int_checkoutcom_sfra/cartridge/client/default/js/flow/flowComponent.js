@@ -23,12 +23,17 @@
  * by CKOFlow-HandleReturn and CKOFlow-HandleFail.
  */
 
+var flowTheme = require('./flowTheme');
+
 var SCRIPT_ID = 'cko-flow-components';
 
 // The UMD global the bundle registers when loaded as a classic script. It is
 // the loader function itself, equivalent to the loadCheckoutWebComponents
 // named export of the module build.
 var LOADER_GLOBAL = 'CheckoutWebComponents';
+
+// The methods that pay with a card whose category Flow reports
+var CARD_TYPES = ['card', 'stored_card', 'remember_me'];
 
 /**
  * Parse a JSON configuration value, tolerating an empty or malformed value.
@@ -203,9 +208,33 @@ function readSessionData(sessionData) {
 function addServerSubmit(options, config, selectors, hooks) {
     var categories = {};
     var lastCategory = '';
+    var isCardSelected = true;
 
     /* eslint-disable no-param-reassign */
     if (config.surchargeNotice || config.surchargeUrl) {
+        var updateSurcharge = function() {
+            var isCommercial = isCardSelected && lastCategory === config.surchargeCategory;
+
+            if (hooks.onCommercialCard) {
+                hooks.onCommercialCard(isCommercial);
+            } else {
+                showSurcharge(config, selectors, isCommercial);
+            }
+        };
+
+        // Another method is not surcharged, whatever card was typed before
+        // choosing it. The card stays in the form, and counts again when the
+        // shopper goes back to it
+        options.onChange = function(component) {
+            var type = component && component.selectedType;
+            var isCard = !type || type === 'flow' || CARD_TYPES.indexOf(type) !== -1;
+
+            if (isCard !== isCardSelected) {
+                isCardSelected = isCard;
+                updateSurcharge();
+            }
+        };
+
         options.onCardBinChanged = function(component, cardMetadata) {
             lastCategory = String((cardMetadata && cardMetadata.card_category) || '').toUpperCase();
 
@@ -213,11 +242,7 @@ function addServerSubmit(options, config, selectors, hooks) {
                 categories[cardMetadata.bin] = lastCategory;
             }
 
-            if (hooks.onCommercialCard) {
-                hooks.onCommercialCard(lastCategory === config.surchargeCategory);
-            } else {
-                showSurcharge(config, selectors, lastCategory === config.surchargeCategory);
-            }
+            updateSurcharge();
         };
     }
 
@@ -239,7 +264,7 @@ function addServerSubmit(options, config, selectors, hooks) {
         var submitted = readSessionData(submitData.session_data);
         // The metadata BIN has 6 to 8 digits. Wallets and other methods have no
         // category, whatever card was typed before choosing them.
-        var category = ['card', 'stored_card', 'remember_me'].indexOf(submitted.type) === -1
+        var category = CARD_TYPES.indexOf(submitted.type) === -1
             ? ''
             : categories[submitted.bin.substring(0, 8)]
                 || categories[submitted.bin.substring(0, 7)]
@@ -386,14 +411,25 @@ function mountFlow(loadCheckoutWebComponents, config, selectors, paymentSession,
     }
 
     if (config.cardForm) {
+        var onMethodChange = options.onChange;
+
         options.onChange = function(component) {
+            if (onMethodChange) {
+                onMethodChange(component);
+            }
+
             if (component.isValid()) {
                 clearError(selectors);
             }
         };
     }
 
-    var appearance = parseJson(config.appearance);
+    // The flag is a boolean in the checkout, and a string on the Flow page
+    var matchStorefront = String(config.matchStorefront) === 'true';
+    var appearance = flowTheme.mergeAppearance(
+        matchStorefront ? flowTheme.readStorefront(document.querySelector(selectors.container)) : null,
+        parseJson(config.appearance)
+    );
 
     if (appearance) {
         options.appearance = appearance;
@@ -434,7 +470,7 @@ function mountFlow(loadCheckoutWebComponents, config, selectors, paymentSession,
 /**
  * Load the bundle and mount Flow into the given container.
  * @param {Object} config The Flow configuration: componentsUrl, publicKey,
- *     environment, locale, appearance, paymentSession (JSON string), orderNo,
+ *     environment, locale, appearance, matchStorefront, paymentSession (JSON string), orderNo,
  *     completeUrl, failureUrl, submitUrl, surchargeNotice and surchargeCategory
  *     (set only when the commercial card surcharge is on), csrfName, csrfToken, genericError and loadError
  * @param {Object} selectors Selectors of the container to mount into and of the

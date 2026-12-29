@@ -33,6 +33,7 @@
                      data-environment="${pdict.ckoFlow.environment}"
                      data-locale="${pdict.ckoFlow.locale}"
                      data-appearance="${pdict.ckoFlow.appearanceJson}"
+                     data-match-storefront="${pdict.ckoFlow.matchStorefront}"
                      data-payment-session="${pdict.ckoFlow.paymentSessionJson}"
                      data-order-no="${pdict.ckoFlow.orderNo}"
                      data-complete-url="${pdict.ckoFlow.completeUrl}"

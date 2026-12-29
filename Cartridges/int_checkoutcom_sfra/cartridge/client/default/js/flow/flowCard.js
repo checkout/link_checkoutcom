@@ -2,6 +2,8 @@
 
 /**
  * Checkout.com Flow card form in the payment step (Flow Display Mode: card).
+ * It can also offer methods that redirect the shopper, such as iDEAL: Flow opens
+ * their page when the form is submitted, although the form is hidden by then.
  *
  * The card is entered in the payment step, but only paid when the shopper
  * places the order: "Next: Place Order" checks the form, which stays mounted
@@ -229,7 +231,7 @@ function submit(placeOrderData) {
     };
 
     form.submit().then(function() {
-        // Flow stopped before submitting the payment (the card was not tokenized)
+        // Flow stopped before submitting the payment (the card was not tokenized, for example)
         if (!config.submitted) {
             giveUp();
         }

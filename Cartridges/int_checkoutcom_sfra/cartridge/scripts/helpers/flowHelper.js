@@ -113,11 +113,20 @@ var flowHelper = {
             return JSON.parse(appearance);
         } catch (e) {
             Logger.getLogger('checkoutcom').warn(
-                'Invalid Flow appearance JSON configured; Flow default styling will be used.'
+                'Invalid Flow appearance JSON configured; it is ignored.'
             );
 
             return null;
         }
+    },
+
+    /**
+     * Check if Flow takes its look from the storefront. It is on by default, so
+     * also when the preference is not there yet.
+     * @returns {boolean} False only when the merchant turned it off
+     */
+    isStorefrontMatched: function() {
+        return ckoHelper.getValue(flowConfig.CKO_FLOW_MATCH_STOREFRONT) !== false;
     },
 
     /**
@@ -142,6 +151,20 @@ var flowHelper = {
     },
 
     /**
+     * Get the payment methods of the form in the payment step (card display mode):
+     * cards, and the redirect methods the merchant listed in Flow Payment Methods.
+     * Without a list it is cards only.
+     * @returns {Array} The list of payment method identifiers
+     */
+    getCardDisplayMethods: function() {
+        var redirects = flowConfig.CARD_DISPLAY_REDIRECT_METHODS;
+
+        return ['card'].concat((this.getEnabledPaymentMethods() || []).filter(function(method) {
+            return redirects.indexOf(method) !== -1;
+        }));
+    },
+
+    /**
      * Check whether Flow payments should be captured automatically: the
      * cartridge wide Auto capture preference, as for every other method.
      * @returns {boolean} True when the payment should be captured
@@ -162,11 +185,17 @@ var flowHelper = {
      * product line's tax_amount under net taxation (where total_amount excludes
      * tax) and unit_of_measure from the product's sales unit. The item amounts
      * are unchanged, so the items still add up to the session amount.
+     *
+     * With full Level 3 data (isLevelThreeEnabled) the items are the products only:
+     * the schemes add processing.tax_amount and processing.shipping_amount to them.
      * @param {dw.order.Order} order The order instance
      * @param {boolean} [withSurcharge] Add the order's commercial card surcharge as an item
+     * @param {boolean} [withoutProcessing] The session has no processing data (card form in
+     *     the payment step), so shipping and tax stay items
      * @returns {Array} The list of items
      */
-    getItems: function(order, withSurcharge) {
+    getItems: function(order, withSurcharge, withoutProcessing) {
+        var levelThree = !withoutProcessing && this.isLevelThreeEnabled();
         var surcharge = this.getAppliedSurcharge(order);
         var currency = order.getCurrencyCode();
         var items = [];
@@ -182,10 +211,10 @@ var flowHelper = {
             }
 
             var quantity = lineItem.getQuantityValue();
-            var totalAmount = parseInt(
-                ckoHelper.getFormattedPrice(lineItem.getAdjustedPrice().getValue().toFixed(2), currency),
-                10
-            );
+            // The price after every discount, the line's share of the whole-order ones
+            // included (getAdjustedPrice leaves those out)
+            var proratedPrice = lineItem.getProratedPrice().getValue();
+            var totalAmount = parseInt(ckoHelper.getFormattedPrice(proratedPrice.toFixed(2), currency), 10);
 
             var item = {
                 name: lineItem.getProductName(),
@@ -195,16 +224,20 @@ var flowHelper = {
                 reference: lineItem.getProductID(),
                 type: 'physical',
             };
-            var lineTax = isNet ? lineItem.getTax() : null;
+            var lineTax = isNet ? this.getLineTax(lineItem, proratedPrice) : null;
             var product = lineItem.getProduct();
             var unit = product ? this.getUnitOfMeasure(product.getUnit()) : null;
 
-            if (lineTax && lineTax.available) {
-                item.tax_amount = parseInt(ckoHelper.getFormattedPrice(lineTax.getValue().toFixed(2), currency), 10);
+            if (lineTax !== null) {
+                item.tax_amount = parseInt(ckoHelper.getFormattedPrice(lineTax.toFixed(2), currency), 10);
             }
 
             if (unit) {
                 item.unit_of_measure = unit;
+            }
+
+            if (levelThree) {
+                this.addLevelThreeData(item, lineItem, currency);
             }
 
             items.push(item);
@@ -213,7 +246,7 @@ var flowHelper = {
         // Shipping is a separate item so the items add up to the session amount
         var shippingTotal = order.getAdjustedShippingTotalPrice();
         var shippingValue = shippingTotal && shippingTotal.available ? shippingTotal.getValue() : 0;
-        if (shippingValue >= 0.01) {
+        if (shippingValue >= 0.01 && !levelThree) {
             var shippingAmount = parseInt(ckoHelper.getFormattedPrice(shippingValue.toFixed(2), currency), 10);
 
             items.push({
@@ -230,7 +263,7 @@ var flowHelper = {
         // prices, so it is only added as its own item for net taxation.
         var totalTax = order.getTotalTax();
         var isNetTaxation = TaxMgr.getTaxationPolicy() === TaxMgr.TAX_POLICY_NET;
-        if (isNetTaxation && totalTax && totalTax.available && totalTax.getValue() > 0) {
+        if (isNetTaxation && !levelThree && totalTax && totalTax.available && totalTax.getValue() > 0) {
             var taxAmount = parseInt(
                 ckoHelper.getFormattedPrice(totalTax.getValue().toFixed(2), currency),
                 10
@@ -262,6 +295,65 @@ var flowHelper = {
     },
 
     /**
+     * Whether the session carries the full Level 3 data. Only under net taxation:
+     * the schemes' item totals exclude tax.
+     * @returns {boolean} True when it is switched on and possible
+     */
+    isLevelThreeEnabled: function() {
+        return ckoHelper.getValue(flowConfig.CKO_FLOW_LEVEL_THREE) === true
+            && TaxMgr.getTaxationPolicy() === TaxMgr.TAX_POLICY_NET;
+    },
+
+    /**
+     * A line's tax after every discount: the tax of its adjusted price, reduced as
+     * the price is by the line's share of the whole-order discounts.
+     * @param {dw.order.ProductLineItem} lineItem The line
+     * @param {number} proratedPrice Its price after every discount
+     * @returns {number|null} The tax, or null when it is not known
+     */
+    getLineTax: function(lineItem, proratedPrice) {
+        var tax = lineItem.getAdjustedTax();
+        var adjustedPrice = lineItem.getAdjustedPrice().getValue();
+
+        if (!tax || !tax.available) {
+            return null;
+        }
+
+        return adjustedPrice > 0 ? (tax.getValue() * proratedPrice) / adjustedPrice : tax.getValue();
+    },
+
+    /**
+     * Complete an item for Level 3: total_amount is unit_price x quantity less
+     * discount_amount, and the name, reference and unit have the schemes' limits.
+     * @param {Object} item The item, with its total_amount (changed)
+     * @param {dw.order.ProductLineItem} lineItem The order line
+     * @param {string} currency The currency code
+     */
+    addLevelThreeData: function(item, lineItem, currency) {
+        /* eslint-disable no-param-reassign */
+        var fullPrice = parseInt(ckoHelper.getFormattedPrice(lineItem.getPrice().getValue().toFixed(2), currency), 10);
+        var product = lineItem.getProduct();
+        var code = (product && product.custom && product.custom[flowConfig.PRODUCT_COMMODITY_CODE])
+            || ckoHelper.getValue(flowConfig.CKO_FLOW_COMMODITY_CODE);
+
+        if (item.quantity > 0) {
+            // Rounded up, so the discount is never negative
+            item.unit_price = Math.ceil(Math.max(fullPrice, item.total_amount) / item.quantity);
+            item.discount_amount = (item.unit_price * item.quantity) - item.total_amount;
+        }
+
+        item.name = String(item.name || '').slice(0, 26);
+        // The end of a long product ID is what tells the variants apart
+        item.reference = String(item.reference || '').slice(-12);
+        item.unit_of_measure = item.unit_of_measure || 'EACH';
+
+        if (code) {
+            item.commodity_code = String(code).trim().slice(0, 12);
+        }
+        /* eslint-enable no-param-reassign */
+    },
+
+    /**
      * @param {string} unit A product's sales unit (Product.unit)
      * @returns {string|null} The unit of measure code, upper case, or null when it isn't one
      */
@@ -276,7 +368,7 @@ var flowHelper = {
      * order exists when the session is created), and the order's tax and
      * shipping totals. Sent on the session so payments captured at once carry it.
      * @param {dw.order.Order} order The order instance
-     * @returns {Object|null} processing.order_id, tax_amount and shipping_amount
+     * @returns {Object|null} processing.order_id, tax_amount, shipping_amount and, for Level 3, duty_amount
      */
     getLevelTwoProcessing: function(order) {
         var currency = order.getCurrencyCode();
@@ -299,6 +391,11 @@ var flowHelper = {
 
         if (shipping !== null) {
             processing.shipping_amount = shipping;
+        }
+
+        if (this.isLevelThreeEnabled()) {
+            // Required by Level 3; B2C Commerce charges no import or export duty
+            processing.duty_amount = 0;
         }
 
         return Object.keys(processing).length > 0 ? processing : null;
@@ -697,8 +794,7 @@ var flowHelper = {
             risk: { enabled: ckoHelper.getValue(constants.CKO_ENABLE_RISK_FLAG) === true },
             '3ds': ckoHelper.get3Ds(),
             processing_channel_id: ckoHelper.getValue(constants.CKO_PROCESSING_CHANNEL_ID),
-            // Wallets need their own button, and other methods leave the page
-            enabled_payment_methods: ['card'],
+            enabled_payment_methods: this.getCardDisplayMethods(),
             success_url: ckoHelper.getReturnUrl('CKOFlow-HandleReturn', basket.getUUID()),
             failure_url: ckoHelper.getReturnUrl('CKOFlow-HandleFail', basket.getUUID()),
         });
@@ -790,7 +886,7 @@ var flowHelper = {
         requestData.session_data = sessionData;
         requestData.amount = parseInt(ckoHelper.getAmount(order), 10);
         requestData.reference = order.getOrderNo();
-        requestData.items = this.getItems(order, true);
+        requestData.items = this.getItems(order, true, isCardForm);
         requestData = this.pruneEmpty(requestData);
 
         ckoHelper.log(
@@ -988,6 +1084,7 @@ var flowHelper = {
             environment: this.getEnvironment(),
             locale: this.getLocale(),
             appearanceJson: appearance ? JSON.stringify(appearance) : '',
+            matchStorefront: this.isStorefrontMatched(),
             paymentSessionJson: JSON.stringify(session),
             orderNo: '',
             completeUrl: URLUtils.https('CKOFlow-Complete').toString(),
@@ -1017,6 +1114,7 @@ var flowHelper = {
             environment: this.getEnvironment(),
             locale: this.getLocale(),
             appearanceJson: appearance ? JSON.stringify(appearance) : '',
+            matchStorefront: this.isStorefrontMatched(),
             paymentSessionJson: JSON.stringify(session),
             orderNo: order.getOrderNo(),
             completeUrl: URLUtils.https('CKOFlow-Complete').toString(),

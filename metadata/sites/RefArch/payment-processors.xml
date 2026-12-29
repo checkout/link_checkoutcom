@@ -64,7 +64,7 @@
         </preferences>
     </payment-processor>
 	<payment-processor processor-id="CHECKOUTCOM_MBWAY">
-        <description>Checkout.com MBWay payment processor</description>
+        <description>Checkout.com MB WAY payment processor</description>
         <preferences>
             <all-instances/>
             <development/>
