@@ -161,6 +161,8 @@ function fakes(ordersByNo, overrides) {
             'dw/system/Transaction': { wrap: function(fn) { return fn(); }, begin: function() {}, commit: function() {}, rollback: function() {} },
             '*/cartridge/scripts/helpers/ckoHelper': ckoHelper,
             '*/cartridge/config/constants': constants,
+            '*/cartridge/config/ckoFlowConfig': flowConfig,
+            '*/cartridge/scripts/helpers/flowHelper': options.surcharge || { isSurchargeCorrect: function() { return true; }, getAppliedSurcharge: function() { return 0; } },
         },
     };
 }
@@ -569,6 +571,31 @@ describe('Flow: completion races (flowPaymentHelper)', function() {
 
         assert.isFalse(result.error);
         assert.lengthOf(env.calls.gateway.filter(function(call) { return call.data.chargeId; }), 0);
+    });
+
+    // Exploit: the browser reports a commercial card as a consumer one, or has
+    // Flow pay without CKOFlow-Submit, so the order has no surcharge
+    it('a payment that does not match the surcharge due never places the order, and is released', function() {
+        var order = flowOrder();
+        var surcharge = { isSurchargeCorrect: function() { return false; }, getAppliedSurcharge: function() { return 0; } };
+        var env = fakes({ '00001': order }, { surcharge: surcharge, gateway: function() { return { action_id: 'x' }; } });
+        var result = loadFlow(env, { noteSurchargeMismatch: sinon.stub() }).helper.completeOrder(order, 'pay_1', { id: 'pay_1', status: 'Authorized', reference: '00001', amount: 4500, currency: 'EUR' });
+
+        assert.isTrue(result.surchargeMismatch);
+        assert.deepEqual(env.calls.placed, []);
+        assert.deepEqual(env.calls.failed, ['00001']);
+        assert.deepEqual(env.calls.gateway.map(function(call) { return call.data.chargeId; }), ['pay_1']);
+    });
+
+    // Exploit: a second CKOFlow-Submit adds the surcharge to the order after a
+    // payment was made without it
+    it('a surcharge added to the order after the payment does not count as paid', function() {
+        var order = flowOrder();
+        var surcharge = { isSurchargeCorrect: function() { return true; }, getAppliedSurcharge: function() { return 1.4; } };
+        var guard = loadGuard(fakes({ '00001': order }, { surcharge: surcharge }));
+
+        assert.isTrue(guard.placeOrder(order, null, { payment: { id: 'pay_1', status: 'Authorized', amount: 4360, currency: 'EUR' } }).surchargeMismatch);
+        assert.isFalse(guard.placeOrder(order, null, { payment: { id: 'pay_1', status: 'Authorized', amount: 4500, currency: 'EUR' } }).error);
     });
 
     // Exploit: a shopper posts another shopper's payment id with their own

@@ -120,17 +120,13 @@ function levelTwoProcessing(order, amount, currency) {
     if (minor(order.getTotalGrossPrice()) === Number(amount)) {
         var tax = minor(order.getTotalTax());
         var shipping = minor(order.getAdjustedShippingTotalPrice());
-        // The Flow commercial card surcharge is a shipping line of the order, not shipping
-        var surcharge = order.getDefaultShipment().getShippingLineItems().toArray().reduce(function(sum, line) {
-            return line.getID() === 'CKO_CARD_SURCHARGE' ? sum + minor(line.getPrice()) : sum;
-        }, 0);
 
         if (tax !== null) {
             processing.tax_amount = tax;
         }
 
         if (shipping !== null) {
-            processing.shipping_amount = shipping - surcharge;
+            processing.shipping_amount = shipping;
         }
     }
 

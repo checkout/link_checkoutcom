@@ -175,6 +175,12 @@ var flowHelper = {
 
         while (iterator.hasNext()) {
             var lineItem = iterator.next();
+
+            if (lineItem.getProductID() === flowConfig.SURCHARGE_LINE_ITEM_ID) {
+                // Added below, and only when the payment carries it
+                continue; // eslint-disable-line no-continue
+            }
+
             var quantity = lineItem.getQuantityValue();
             var totalAmount = parseInt(
                 ckoHelper.getFormattedPrice(lineItem.getAdjustedPrice().getValue().toFixed(2), currency),
@@ -206,7 +212,7 @@ var flowHelper = {
 
         // Shipping is a separate item so the items add up to the session amount
         var shippingTotal = order.getAdjustedShippingTotalPrice();
-        var shippingValue = shippingTotal && shippingTotal.available ? shippingTotal.getValue() - surcharge : 0;
+        var shippingValue = shippingTotal && shippingTotal.available ? shippingTotal.getValue() : 0;
         if (shippingValue >= 0.01) {
             var shippingAmount = parseInt(ckoHelper.getFormattedPrice(shippingValue.toFixed(2), currency), 10);
 
@@ -292,7 +298,7 @@ var flowHelper = {
         }
 
         if (shipping !== null) {
-            processing.shipping_amount = shipping - this.getSurchargeMinor(order);
+            processing.shipping_amount = shipping;
         }
 
         return Object.keys(processing).length > 0 ? processing : null;
@@ -302,8 +308,8 @@ var flowHelper = {
      * The commercial card surcharge set in Business Manager, as a percentage of
      * the order total: "2.8" is 2.8%.
      *
-     * The surcharge is a line of the order itself (a shipping line item of its
-     * own, without tax), so the order total is always the amount charged: the
+     * The surcharge is a line of the order itself (a product line item without a
+     * catalog product, and without tax), so the order total is always the amount charged: the
      * payment checks, webhooks, captures, refunds and exports follow from it.
      * @returns {number} The percentage, 0 when it is off or not valid
      */
@@ -354,15 +360,16 @@ var flowHelper = {
 
     /**
      * @param {dw.order.LineItemCtnr} container An order or basket
-     * @returns {dw.order.ShippingLineItem|null} Its surcharge line, or null
+     * @returns {dw.order.ProductLineItem|null} Its surcharge line, or null
      */
     getSurchargeLineItem: function(container) {
-        var shipment = container && container.getDefaultShipment ? container.getDefaultShipment() : null;
-        var lines = shipment && shipment.getShippingLineItems ? shipment.getShippingLineItems().toArray() : [];
+        var lines = container ? container.getProductLineItems().iterator() : null;
 
-        for (var i = 0; i < lines.length; i += 1) {
-            if (lines[i].getID() === flowConfig.SURCHARGE_LINE_ITEM_ID) {
-                return lines[i];
+        while (lines && lines.hasNext()) {
+            var line = lines.next();
+
+            if (line.getProductID() === flowConfig.SURCHARGE_LINE_ITEM_ID) {
+                return line;
             }
         }
 
@@ -376,33 +383,34 @@ var flowHelper = {
     getAppliedSurcharge: function(container) {
         var lineItem = this.getSurchargeLineItem(container);
 
-        return lineItem ? lineItem.getPriceValue() : 0;
+        return (lineItem && lineItem.getPriceValue()) || 0;
     },
 
     /**
      * Set the order's surcharge for the card about to be charged: added for a
      * commercial card, removed for any other payment (a retry with another card).
-     * @param {dw.order.Order} order An order still waiting for its payment
+     * @param {dw.order.LineItemCtnr} order An order still waiting for its payment, or
+     *     the basket given back after a failed one
      * @param {number} amount The surcharge, 0 for none
      */
     applySurcharge: function(order, amount) {
-        var self = this;
+        var lineItem = this.getSurchargeLineItem(order);
 
-        if (this.getAppliedSurcharge(order) === amount) {
+        if (lineItem ? amount > 0 && lineItem.getPriceValue() === amount : amount === 0) {
             return;
         }
 
         Transaction.wrap(function() {
-            var shipment = order.getDefaultShipment();
-            var lineItem = self.getSurchargeLineItem(order);
-
             if (amount > 0) {
-                lineItem = lineItem || shipment.createShippingLineItem(flowConfig.SURCHARGE_LINE_ITEM_ID);
-                lineItem.setLineItemText(Resource.msg('cko.flow.surcharge.label', 'cko', null));
+                var label = Resource.msg('cko.flow.surcharge.label', 'cko', null);
+
+                lineItem = lineItem || order.createProductLineItem(flowConfig.SURCHARGE_LINE_ITEM_ID, order.getDefaultShipment());
+                lineItem.setProductName(label);
+                lineItem.setLineItemText(label);
                 lineItem.setPriceValue(amount);
                 lineItem.updateTax(0);
             } else {
-                shipment.removeShippingLineItem(lineItem);
+                order.removeProductLineItem(lineItem);
             }
 
             order.updateTotals();
@@ -451,27 +459,49 @@ var flowHelper = {
     },
 
     /**
-     * Note on the order a surcharge that does not agree with the card Checkout.com
-     * charged. The category used before the payment comes from the browser; the one
-     * of the payment is authoritative. The order is kept: the merchant decides.
-     * @param {dw.order.Order} order The placed order
+     * Whether the order carries the surcharge that the card really charged calls
+     * for. The category sent with the payment comes from the browser, which can
+     * change it (or have Flow pay without CKOFlow-Submit): the category
+     * Checkout.com reports for the payment decides.
+     * @param {dw.order.Order} order The order
+     * @param {Object} payment The payment read back from Checkout.com
+     * @returns {boolean} False when the surcharge is missing, or not due
+     */
+    isSurchargeCorrect: function(order, payment) {
+        var source = payment && payment.source ? payment.source : {};
+        var isApplied = this.getAppliedSurcharge(order) > 0;
+
+        if (!isApplied && this.getSurchargePercentage() === 0) {
+            return true;
+        }
+
+        // Wallets never carry the surcharge: their category is not known before they pay
+        if (source.card_wallet_type) {
+            return !isApplied;
+        }
+
+        if (!source.card_category) {
+            // Not a card, or a card Checkout.com has no category for
+            if (isApplied) {
+                Logger.getLogger('checkoutcom').warn('Flow order {0}: the card category of payment {1} is not known, the surcharge could not be verified.', order.getOrderNo(), payment.id);
+            }
+
+            return true;
+        }
+
+        return this.isSurchargedCategory(source.card_category) === isApplied;
+    },
+
+    /**
+     * Note on an order why its payment was refused for its surcharge.
+     * @param {dw.order.Order} order The order
      * @param {Object} payment The payment read back from Checkout.com
      */
     noteSurchargeMismatch: function(order, payment) {
-        var source = payment && payment.source ? payment.source : {};
-        var applied = this.getAppliedSurcharge(order);
-
-        // Wallets never carry the surcharge: their category is not known before they pay
-        if (!source.card_category || source.card_wallet_type || (applied === 0 && this.getSurchargePercentage() === 0)) {
-            return;
-        }
-
-        if (this.isSurchargedCategory(source.card_category) === applied > 0) {
-            return;
-        }
-
-        var message = 'Payment ' + payment.id + ' was made with a ' + source.card_category + ' card '
-            + (applied > 0 ? 'and carries the commercial card surcharge.' : 'without the commercial card surcharge.');
+        var source = payment.source || {};
+        var message = 'Payment ' + payment.id + ' (' + (source.card_category || 'unknown') + ' card) was refused and released: '
+            + 'the order total ' + (this.getAppliedSurcharge(order) > 0 ? 'includes' : 'does not include')
+            + ' the commercial card surcharge, which does not match the card or the amount paid.';
 
         Logger.getLogger('checkoutcom').warn('Flow order {0}: {1}', order.getOrderNo(), message);
 

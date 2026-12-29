@@ -230,7 +230,6 @@ describe('Return lookups: CKOFlow HandleReturn / HandleFail', function() {
         routes = {};
         flowHelper = {
             isCardDisplay: function() { return false; },
-            noteSurchargeMismatch: function() {},
             isEnabled: function() { return true; },
             getPaymentDetails: sinon.spy(function() { return null; }),
         };

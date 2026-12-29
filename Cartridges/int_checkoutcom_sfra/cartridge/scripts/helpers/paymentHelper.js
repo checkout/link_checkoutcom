@@ -12,6 +12,7 @@ var PAYMENT_ERRORS = {
     INVALID: 'invalid',
     UNVERIFIED: 'unverified',
     RELEASED: 'released',
+    SURCHARGE: 'surcharge',
 };
 
 /**

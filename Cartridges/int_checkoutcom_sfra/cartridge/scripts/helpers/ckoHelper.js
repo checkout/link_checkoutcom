@@ -1512,8 +1512,12 @@ var ckoHelper = {
             it = order.productLineItems.iterator();
             while (it.hasNext()) {
                 pli = it.next();
-                newPLI = basket.createProductLineItem(pli.productID, basket.defaultShipment);
-                newPLI.setQuantityValue(pli.quantity.value);
+
+                // The card surcharge belongs to the failed payment, not to the basket
+                if (pli.productID !== require('*/cartridge/config/ckoFlowConfig').SURCHARGE_LINE_ITEM_ID) {
+                    newPLI = basket.createProductLineItem(pli.productID, basket.defaultShipment);
+                    newPLI.setQuantityValue(pli.quantity.value);
+                }
             }
 
             gcit = order.giftCertificateLineItems.iterator();

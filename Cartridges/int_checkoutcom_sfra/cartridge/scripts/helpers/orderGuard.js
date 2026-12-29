@@ -160,13 +160,35 @@ var orderGuard = {
     },
 
     /**
+     * Whether a payment covers the commercial card surcharge of a Flow order:
+     * the surcharge matches the card charged, and the amount paid includes it.
+     * Checked on the order as it is when placed, for every route that places it.
+     * @param {dw.order.Order} order The order, freshly read
+     * @param {Object} [payment] The payment it is placed with
+     * @returns {boolean} False when the order must not be placed with this payment
+     */
+    isSurchargePaid: function(order, payment) {
+        var flowConfig = require('*/cartridge/config/ckoFlowConfig');
+
+        if (!payment || order.getPaymentInstruments(flowConfig.PAYMENT_METHOD_ID).toArray().length === 0) {
+            return true;
+        }
+
+        var flowHelper = require('*/cartridge/scripts/helpers/flowHelper');
+
+        return flowHelper.isSurchargeCorrect(order, payment)
+            && (flowHelper.getAppliedSurcharge(order) === 0 || this.isPaidAmount(order, payment));
+    },
+
+    /**
      * Place an order once. Never fails the order: the caller decides what a
      * failure means (it usually releases the payment and fails the order).
      * @param {dw.order.Order} order The order
      * @param {Object} [fraudDetectionStatus] The fraud hook result: 'flag' leaves the order not confirmed
      * @param {Object} [options] awaitingPayment: the payment is pending, so the order is not exported until it is paid;
      *     payment (or riskFlagged): the payment it is placed with, whose Checkout.com risk flag keeps it not confirmed
-     * @returns {Object} error, alreadyPlaced (placed by another request), closed (failed or cancelled)
+     * @returns {Object} error, alreadyPlaced (placed by another request), closed (failed or cancelled),
+     *     surchargeMismatch (not placed: the payment does not cover the card surcharge due)
      */
     placeOrder: function(order, fraudDetectionStatus, options) {
         var current = this.reload(order);
@@ -193,6 +215,15 @@ var orderGuard = {
                 }
 
                 return { error: true, closed: true, order: current };
+            }
+
+            if (!this.isSurchargePaid(current, options && options.payment)) {
+                return {
+                    error: true,
+                    closed: false,
+                    surchargeMismatch: true,
+                    order: current,
+                };
             }
 
             try {

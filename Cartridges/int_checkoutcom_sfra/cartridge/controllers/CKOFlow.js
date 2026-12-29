@@ -101,13 +101,18 @@ function isShoppersOrder(req, order) {
 /**
  * Build the JSON payload that sends the shopper back to the payment step after a
  * Flow payment could not be settled.
+ * @param {Object} [result] The completeOrder result
  * @returns {Object} The error response payload
  */
-function getPaymentErrorPayload() {
+function getPaymentErrorPayload(result) {
+    var isSurcharge = !!result && result.surchargeMismatch === true;
+
     return {
         error: true,
-        errorMessage: ckoHelper.getPaymentFailureMessage(),
-        redirectUrl: paymentHelper.getPaymentErrorUrl(paymentHelper.PAYMENT_ERRORS.INVALID).toString(),
+        errorMessage: isSurcharge ? Resource.msg('cko.payment.surcharge', 'cko', null) : ckoHelper.getPaymentFailureMessage(),
+        redirectUrl: paymentHelper.getPaymentErrorUrl(isSurcharge
+            ? paymentHelper.PAYMENT_ERRORS.SURCHARGE
+            : paymentHelper.PAYMENT_ERRORS.INVALID).toString(),
     };
 }
 
@@ -134,7 +139,6 @@ function getPaymentUnverifiedPayload() {
  */
 function finishOrder(req, result) {
     if (!result.alreadyPlaced) {
-        flowHelper.noteSurchargeMismatch(result.order, result.payment);
         flowPaymentHelper.sendConfirmationEmail(result.order, req.locale.id);
     }
 
@@ -411,7 +415,7 @@ server.post('Complete', server.middleware.https, csrfProtection.validateAjaxRequ
 
         flowPaymentHelper.clearSession();
 
-        res.json(getPaymentErrorPayload());
+        res.json(getPaymentErrorPayload(result));
 
         return next();
     }
@@ -508,7 +512,12 @@ server.get('HandleReturn', server.middleware.https, function(req, res, next) {
         }
 
         flowPaymentHelper.clearSession();
-        paymentHelper.getFailurePageRedirect(res);
+
+        if (result.surchargeMismatch) {
+            res.redirect(paymentHelper.getPaymentErrorUrl(paymentHelper.PAYMENT_ERRORS.SURCHARGE));
+        } else {
+            paymentHelper.getFailurePageRedirect(res);
+        }
 
         return next();
     }

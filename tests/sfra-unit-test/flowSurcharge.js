@@ -41,49 +41,45 @@ function collection(items) {
  * @returns {Object} A GBP order fake: a product of 45.00 and shipping of 5.00
  */
 function makeOrder() {
-    var shippingLines = [{ getID: function() { return 'STANDARD_SHIPPING'; }, getPriceValue: function() { return 5; } }];
+    var lines = [{
+        getQuantityValue: function() { return 1; },
+        getAdjustedPrice: function() { return money(45); },
+        getPriceValue: function() { return 45; },
+        getProductName: function() { return 'Shirt'; },
+        getProductID: function() { return 'P1'; },
+        getProduct: function() { return null; },
+    }];
     var total = 50;
     var transaction = { setAmount: sinon.spy() };
-    var shippingTotal = function() { return shippingLines.reduce(function(sum, line) { return sum + line.getPriceValue(); }, 0); };
-    var shipment = {
-        getShippingLineItems: function() { return collection(shippingLines); },
-        createShippingLineItem: function(id) {
-            var price = 0;
-            var line = {
-                getID: function() { return id; },
-                setLineItemText: function() {},
-                setPriceValue: function(value) { price = value; },
-                getPriceValue: function() { return price; },
-                updateTax: sinon.spy(),
-            };
-
-            shippingLines.push(line);
-
-            return line;
-        },
-        removeShippingLineItem: function(line) { shippingLines.splice(shippingLines.indexOf(line), 1); },
-    };
 
     return {
         transaction: transaction,
         addNote: sinon.spy(),
         getOrderNo: function() { return '00001'; },
         getCurrencyCode: function() { return 'GBP'; },
-        getDefaultShipment: function() { return shipment; },
-        updateTotals: function() { total = 45 + shippingTotal(); },
+        getDefaultShipment: function() { return {}; },
+        updateTotals: function() { total = lines.reduce(function(sum, line) { return sum + line.getPriceValue(); }, 5); },
         getTotalGrossPrice: function() { return money(total); },
-        getAdjustedShippingTotalPrice: function() { return money(shippingTotal()); },
+        getAdjustedShippingTotalPrice: function() { return money(5); },
         getTotalTax: function() { return money(0); },
         getPaymentInstruments: function() { return collection([{ getPaymentTransaction: function() { return transaction; } }]); },
-        getProductLineItems: function() {
-            return collection([{
-                getQuantityValue: function() { return 1; },
-                getAdjustedPrice: function() { return money(45); },
-                getProductName: function() { return 'Shirt'; },
-                getProductID: function() { return 'P1'; },
-                getProduct: function() { return null; },
-            }]);
+        getProductLineItems: function() { return collection(lines); },
+        createProductLineItem: function(id) {
+            var price = null;
+            var line = {
+                getProductID: function() { return id; },
+                setProductName: sinon.spy(),
+                setLineItemText: sinon.spy(),
+                setPriceValue: function(value) { price = value; },
+                getPriceValue: function() { return price; },
+                updateTax: sinon.spy(),
+            };
+
+            lines.push(line);
+
+            return line;
         },
+        removeProductLineItem: function(line) { lines.splice(lines.indexOf(line), 1); },
     };
 }
 
@@ -268,6 +264,64 @@ describe('Flow surcharge: submit', function() {
     });
 });
 
+describe('Flow surcharge: order line', function() {
+    it('is a product line of its own, named and without tax', function() {
+        var env = load({ enabled: true, amount: '2.8' });
+        var order = makeOrder();
+
+        env.flow.applySurcharge(order, 1.4);
+
+        var line = env.flow.getSurchargeLineItem(order);
+
+        assert.equal(line.getProductID(), 'CKO_CARD_SURCHARGE');
+        assert.isTrue(line.setProductName.calledWith('cko.flow.surcharge.label'));
+        assert.isTrue(line.updateTax.calledWith(0));
+    });
+
+    it('is removed from a restored basket, even without a price', function() {
+        var env = load({ enabled: true, amount: '2.8' });
+        var basket = makeOrder();
+
+        basket.createProductLineItem('CKO_CARD_SURCHARGE');
+        env.flow.applySurcharge(basket, 0);
+
+        assert.isNull(env.flow.getSurchargeLineItem(basket));
+        assert.equal(basket.getProductLineItems().toArray().length, 1);
+    });
+
+    it('is listed with its price on order pages, and not counted as an item', function() {
+        var Module = require('module');
+        var path = require.resolve(SFRA + '/models/productLineItems');
+        var lines = [
+            { UUID: 'a', productID: 'P1', quantity: { value: 2 } },
+            { UUID: 'b', productID: 'CKO_CARD_SURCHARGE', quantity: { value: 1 }, adjustedPrice: { text: 'GBP 1.40' } },
+        ];
+        var Base = function() {
+            this.items = [{ UUID: 'a', priceTotal: { price: 'GBP 45.00' } }, { UUID: 'b', productName: 'Surcharge', noProduct: true }];
+            this.totalQuantity = 3;
+        };
+
+        Base.getTotalQuantity = function() { return 3; };
+        Module.prototype.superModule = Base;
+
+        try {
+            var Model = proxyquire(path, {
+                '*/cartridge/scripts/util/collections': { forEach: function(items, fn) { items.forEach(fn); } },
+                '*/cartridge/config/ckoFlowConfig': flowConfig,
+                'dw/util/StringUtils': { formatMoney: function(value) { return value.text; } },
+            });
+            var model = new Model(lines, 'order');
+
+            assert.equal(model.totalQuantity, 2);
+            assert.deepEqual(model.items[1].priceTotal, { price: 'GBP 1.40' });
+            assert.deepEqual(model.items[0], { UUID: 'a', priceTotal: { price: 'GBP 45.00' } });
+            assert.equal(Model.getTotalQuantity, Base.getTotalQuantity);
+        } finally {
+            delete Module.prototype.superModule;
+        }
+    });
+});
+
 describe('Flow card form in the payment step: server', function() {
     /**
      * @param {string} mode The Flow Display Mode
@@ -349,24 +403,34 @@ describe('Flow card form in the payment step: server', function() {
     });
 });
 
-describe('Flow surcharge: note after the payment', function() {
-    it('only when the surcharge and the charged card disagree', function() {
-        var env = load({ enabled: true, amount: '2.8' });
-        var notes = function(applied, source) {
-            var order = makeOrder();
+describe('Flow surcharge: the card charged decides, not the browser', function() {
+    var env = load({ enabled: true, amount: '2.8' });
+    var isCorrect = function(applied, source) {
+        var order = makeOrder();
 
-            env.flow.applySurcharge(order, applied);
-            env.flow.noteSurchargeMismatch(order, { id: 'pay_1', source: source });
+        env.flow.applySurcharge(order, applied);
 
-            return order.addNote.callCount;
-        };
+        return env.flow.isSurchargeCorrect(order, { id: 'pay_1', source: source });
+    };
 
-        assert.equal(notes(1.4, { card_category: 'COMMERCIAL' }), 0);
-        assert.equal(notes(0, { card_category: 'CONSUMER' }), 0);
-        assert.equal(notes(0, { card_category: 'COMMERCIAL' }), 1);
-        assert.equal(notes(1.4, { card_category: 'CONSUMER' }), 1);
-        assert.equal(notes(0, { card_category: 'COMMERCIAL', card_wallet_type: 'applepay' }), 0);
-        assert.equal(notes(0, { type: 'paypal' }), 0);
+    it('refuses a commercial card without the surcharge, and a consumer card with it', function() {
+        assert.isTrue(isCorrect(1.4, { card_category: 'Commercial' }));
+        assert.isTrue(isCorrect(0, { card_category: 'CONSUMER' }));
+        assert.isFalse(isCorrect(0, { card_category: 'COMMERCIAL' }));
+        assert.isFalse(isCorrect(1.4, { card_category: 'CONSUMER' }));
+    });
+
+    it('wallets never carry it; other methods and unknown categories are left alone', function() {
+        assert.isTrue(isCorrect(0, { card_category: 'COMMERCIAL', card_wallet_type: 'applepay' }));
+        assert.isFalse(isCorrect(1.4, { card_category: 'COMMERCIAL', card_wallet_type: 'applepay' }));
+        assert.isTrue(isCorrect(0, { type: 'paypal' }));
+        assert.isTrue(isCorrect(1.4, { type: 'card' }));
+    });
+
+    it('checks nothing when the setting is off', function() {
+        var off = load({ enabled: false, amount: '2.8' });
+
+        assert.isTrue(off.flow.isSurchargeCorrect(makeOrder(), { id: 'pay_1', source: { card_category: 'COMMERCIAL' } }));
     });
 });
 

@@ -105,7 +105,7 @@ What is different in this mode:
 | `cartridge/scripts/services/flowSessions.js` | `POST /payment-sessions` service wrapper (sandbox + live) |
 | `cartridge/scripts/helpers/flowHelper.js` | Builds the payment session, reads payments back, voids |
 | `cartridge/scripts/helpers/flowPaymentHelper.js` | Turns a confirmed payment into a placed order |
-| `cartridge/models/totals.js` | Names the surcharge next to the shipping cost in the order totals |
+| `cartridge/models/productLineItems.js` | Lists the surcharge line on order pages and emails |
 | `cartridge/scripts/helpers/phoneHelper.js` | Phones as `{ country_code, number }` for Checkout.com requests |
 | `cartridge/scripts/hooks/payment/processor/CHECKOUTCOM_FLOW.js` | `Handle` / `Authorize` |
 | `cartridge/scripts/hooks/payment/processor/CHECKOUTCOM_FLOW_form_processor.js` | `processForm` |
@@ -261,15 +261,19 @@ payment itself, except in the `card` display mode, which always uses `CKOFlow-Su
 that mode the surcharge is shown in the payment and review steps: in a notice above the
 button, and in the order summary as its own line, with the total including it.
 
-- **On the order** the surcharge is a shipping line item, `CKO_CARD_SURCHARGE`, with no tax.
-  The order total is the amount charged, so captures, refunds and exports include it. Check
-  that your order management system accepts a second shipping line item. Order pages and
-  emails show it next to the shipping cost, e.g. "£5.00 + £2.80 commercial card surcharge";
-  templates can also use `order.totals.surcharge`.
+- **On the order** the surcharge is a product line item of its own, `CKO_CARD_SURCHARGE`
+  ("Commercial card surcharge"), quantity 1, with no tax and no catalog product. Do not
+  create a product with that ID. The order total is the amount charged, so captures, refunds
+  and exports include it. Check that your order management system does not try to ship it.
+  Order pages and emails list it with the products, and the subtotal includes it. It is
+  taken out of the basket given back after a failed payment.
 - **Wallets** (Apple Pay, Google Pay) are not surcharged, even with a commercial card: Flow
   does not report its category before the payment, and the wallet has already shown the total.
-- **The category comes from the browser.** After the payment it is compared with the one
-  Checkout.com reports; when they disagree, the order is kept and gets a note.
+- **The browser is not trusted.** The category it sends only sets the amount to charge. No
+  order is placed until the category Checkout.com reports for the payment agrees with the
+  surcharge on the order, and the amount paid includes it. Otherwise the payment is voided
+  (or refunded when captured), the order fails with a note, and the shopper is asked to
+  enter the card again. When Checkout.com reports no category, the order is placed as it is.
 - **Invalid percentage** (`2,8`, `2.8%`, `0`, over 100): Business Manager refuses to save it.
   An empty value can be saved; with *Enable Surcharge* on, no surcharge is applied and an
   error is logged.
